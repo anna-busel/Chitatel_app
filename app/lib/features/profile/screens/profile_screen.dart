@@ -12,6 +12,7 @@ import '../../../shared/widgets/error_view.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../providers/profile_provider.dart';
 import '../services/profile_service.dart';
+import '../../social/services/social_service.dart';
 
 /// Профиль (экран 4.27, задача 6.2).
 ///
@@ -135,6 +136,9 @@ class _ProfileBody extends ConsumerWidget {
             profile: profile,
             onTap: () => context.push(Routes.editProfile),
           ),
+          // F6 (30.11.2026): «о себе», друзья с заявками, «Мой профиль» —
+          // как профиль видят другие участницы.
+          _SocialRow(profile: profile),
           const SizedBox(height: 20),
 
           // — Подписка —
@@ -468,6 +472,82 @@ class _MenuGroup extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// «О себе» и кнопки «Друзья» / «Мой профиль» под шапкой (F6, 30.11.2026).
+/// Число входящих заявок подгружается отдельно и не мешает профилю, если
+/// сервер не ответил.
+class _SocialRow extends ConsumerStatefulWidget {
+  const _SocialRow({required this.profile});
+
+  final UserProfile profile;
+
+  @override
+  ConsumerState<_SocialRow> createState() => _SocialRowState();
+}
+
+class _SocialRowState extends ConsumerState<_SocialRow> {
+  int _requests = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRequests();
+  }
+
+  Future<void> _loadRequests() async {
+    try {
+      final list = await ref.read(socialServiceProvider).fetchRequests();
+      if (mounted) setState(() => _requests = list.length);
+    } catch (_) {
+      // Нет ответа — просто без счётчика.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bio = widget.profile.bio.trim();
+    final style = OutlinedButton.styleFrom(
+      foregroundColor: AppColors.textPrimary,
+      side: const BorderSide(color: AppColors.border),
+      minimumSize: const Size.fromHeight(40),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (bio.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(bio, style: AppTypography.body),
+        ],
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                style: style,
+                onPressed: () async {
+                  await context.push(Routes.friends);
+                  _loadRequests();
+                },
+                child: Text(
+                  _requests > 0 ? 'Друзья · заявки $_requests' : 'Друзья',
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton(
+                style: style,
+                onPressed: () =>
+                    context.push(Routes.userProfile(widget.profile.id)),
+                child: const Text('Мой профиль'),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }
