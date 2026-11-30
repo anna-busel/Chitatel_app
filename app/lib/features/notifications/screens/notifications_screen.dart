@@ -153,6 +153,13 @@ class NotificationsScreen extends ConsumerWidget {
       // Тариф 2: напоминание о встрече — в клуб, там карточка с «Подключиться».
       case 'club_meeting':
         context.go(Routes.club);
+      // F7 (30.11.2026): дружба → профиль участницы.
+      case 'friend_request':
+      case 'friend_accepted':
+        {
+          final uid = (n.data['userId'] ?? '').toString();
+          context.push(uid.isNotEmpty ? Routes.userProfile(uid) : Routes.friends);
+        }
       // K2: о покупке — экран книги / пейвол клуба (на Android — клуб).
       case 'purchase':
         _openPurchase(context, ref, n);
