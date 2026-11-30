@@ -34,11 +34,12 @@ const createSchema = z.object({
     })
     .optional(),
   audioTimestamp: z.number().int().min(0).optional(),
+  isPublic: z.boolean().optional(),
 });
 
 router.post('/', validate(createSchema), async (req, res, next) => {
   try {
-    const { text, author, bookTitle, bookId, audioTimestamp } = req.body;
+    const { text, author, bookTitle, bookId, audioTimestamp, isPublic } = req.body;
 
     // Лимит цитат за последние сутки.
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -70,6 +71,7 @@ router.post('/', validate(createSchema), async (req, res, next) => {
       bookTitle: bookTitle || null,
       bookId: bookId || null,
       audioTimestamp: audioTimestamp ?? null,
+      isPublic: isPublic === true,
       // Без согласия — 'skipped': в OpenAI не уходит ничего (Apple 5.1.2(i)).
       aiStatus: user.aiConsent === true ? 'pending' : 'skipped',
     });
@@ -143,6 +145,32 @@ router.get('/:id', async (req, res, next) => {
       throw new AppError('NOT_FOUND', 'Цитата не найдена', 404);
     }
 
+    return success(res, { quote });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * PATCH /api/quotes/:id {isPublic}
+ * F4 (30.11.2026): переключатель «Показывать в профиле» у своей цитаты.
+ */
+const patchSchema = z.object({ isPublic: z.boolean() });
+
+router.patch('/:id', validate(patchSchema), async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      throw new AppError('NOT_FOUND', 'Цитата не найдена', 404);
+    }
+    const quote = await Quote.findOneAndUpdate(
+      { _id: id, userId: req.user.userId },
+      { $set: { isPublic: req.body.isPublic } },
+      { new: true }
+    ).lean();
+    if (!quote) {
+      throw new AppError('NOT_FOUND', 'Цитата не найдена', 404);
+    }
     return success(res, { quote });
   } catch (err) {
     return next(err);

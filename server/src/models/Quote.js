@@ -31,6 +31,10 @@ const quoteSchema = new mongoose.Schema(
     // Секунда в аудио, на которой юзер сохранил цитату (если шторка открыта из плеера).
     audioTimestamp: { type: Number, default: null },
 
+    // F4 (30.11.2026): «Показывать в профиле». По умолчанию цитата личная;
+    // публичную видят другие участницы в профиле автора (без ИИ-анализа).
+    isPublic: { type: Boolean, default: false },
+
     aiStatus: {
       type: String,
       enum: ['skipped', 'pending', 'ready', 'failed'],
@@ -52,5 +56,7 @@ const quoteSchema = new mongoose.Schema(
 
 // Лента дневника: цитаты юзера, новые сверху (4.24).
 quoteSchema.index({ userId: 1, createdAt: -1 });
+// Публичные цитаты в чужом профиле (F5).
+quoteSchema.index({ userId: 1, isPublic: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Quote', quoteSchema);
