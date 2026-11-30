@@ -1,3 +1,9 @@
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
+const multer = require('multer');
 const { Router } = require('express');
 const { z } = require('zod');
 const mongoose = require('mongoose');
@@ -10,6 +16,11 @@ const Book = require('../models/Book');
 const ClubMonth = require('../models/ClubMonth');
 const logger = require('../config/logger');
 const { materialsForClubMonth } = require('../crm/services/access.service');
+const config = require('../config');
+const pushService = require('../services/push.service');
+const { findClubReaders } = require('../services/club-chat-push.service');
+
+const execFileAsync = promisify(execFile);
 
 const router = Router();
 
@@ -89,6 +100,15 @@ function serializeClub(club, book) {
       zoomUrl: m.zoomUrl,
       reminderSentAt: m.reminderSentAt || null,
     })),
+    // Подкасты Анны (UPDATES-PLAN PD) — новые сверху.
+    podcasts: (club.podcasts || [])
+      .map((p) => ({
+        id: String(p._id),
+        title: p.title,
+        duration: p.duration || 0,
+        publishedAt: p.publishedAt,
+      }))
+      .sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt)),
   };
 }
 
@@ -395,6 +415,268 @@ router.put('/:id/meetings', validate(meetingsSchema), async (req, res, next) => 
 });
 
 /* ------------------------------------------------------------------ *
+ *                        ПОДКАСТЫ АННЫ                               *
+ * ------------------------------------------------------------------ *
+ * UPDATES-PLAN PD (30.11.2026). Отдельные выпуски в клубе, не части
+ * разбора. Принимаем mp3 как есть; ogg/opus (голосовые и запись из
+ * Telegram), m4a, aac, wav, webm — конвертируем ffmpeg в mp3 128k, чтобы
+ * плеер на iOS и Android играл один формат (iOS не играет ogg).
+ * Файл: <AUDIO_BASE_PATH>/club-podcasts/<YYYY-MM>/<podcastId>.mp3.
+ * notify=true — пуш «Новый подкаст Анны» всем, кто видит клуб
+ * (findClubReaders, настройка «Новые аудио»). */
+const PODCAST_MAX_BYTES = 500 * 1024 * 1024;
+const PODCAST_EXT = new Set(['mp3', 'ogg', 'oga', 'opus', 'm4a', 'mp4', 'aac', 'wav', 'webm']);
+const PODCAST_MIME = new Set([
+  'audio/mpeg', 'audio/mp3', 'audio/ogg', 'application/ogg', 'audio/opus',
+  'video/ogg', 'audio/mp4', 'audio/x-m4a', 'audio/aac', 'audio/wav',
+  'audio/x-wav', 'audio/wave', 'audio/webm', 'video/webm',
+]);
+const PODCAST_TMP_DIR = path.join(os.tmpdir(), 'chitatel-upload');
+const uploadPodcast = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      fs.mkdir(PODCAST_TMP_DIR, { recursive: true }, (err) =>
+        cb(err, PODCAST_TMP_DIR)
+      );
+    },
+  }),
+  limits: { fileSize: PODCAST_MAX_BYTES },
+});
+
+function podcastExt(file) {
+  const ext = path.extname(file.originalname || '').slice(1).toLowerCase();
+  return ext;
+}
+
+function isAllowedPodcast(file) {
+  const ext = podcastExt(file);
+  return PODCAST_EXT.has(ext) || PODCAST_MIME.has(file.mimetype);
+}
+
+function isMp3(file) {
+  const ext = podcastExt(file);
+  if (ext) {return ext === 'mp3';}
+  return file.mimetype === 'audio/mpeg' || file.mimetype === 'audio/mp3';
+}
+
+async function probeSeconds(fullPath) {
+  try {
+    const { stdout } = await execFileAsync('ffprobe', [
+      '-v', 'error',
+      '-show_entries', 'format=duration',
+      '-of', 'default=nw=1:nk=1',
+      fullPath,
+    ]);
+    const seconds = parseFloat(String(stdout).trim());
+    return Number.isFinite(seconds) ? Math.round(seconds) : 0;
+  } catch (_err) {
+    return 0;
+  }
+}
+
+function podcastPushPayload(club, podcast) {
+  return {
+    title: 'Новый подкаст Анны',
+    body: podcast.title,
+    data: {
+      type: 'club_podcast',
+      clubMonthId: String(club._id),
+      podcastId: String(podcast._id),
+    },
+    threadId: `club-${String(club._id)}`,
+  };
+}
+
+// Пуш о новом подкасте. Без await в роуте: рассылка не держит ответ админке.
+async function notifyPodcast(club, podcast) {
+  try {
+    const readers = await findClubReaders(club);
+    const r = await pushService.sendToUsers(
+      readers,
+      podcastPushPayload(club, podcast),
+      'newAudio'
+    );
+    logger.info('Подкаст: пуш отправлен', {
+      clubId: String(club._id),
+      recipients: r.total,
+      sent: r.sent,
+    });
+  } catch (err) {
+    logger.error('Подкаст: пуш не отправлен', { error: err.message });
+  }
+}
+
+const podcastMetaSchema = z.object({
+  title: z.string().trim().min(1, 'Укажите название подкаста').max(200),
+  notify: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((v) => v === true || v === 'true'),
+});
+
+router.post(
+  '/:id/podcasts',
+  uploadPodcast.single('audio'),
+  validate(podcastMetaSchema),
+  async (req, res, next) => {
+    let outPath = null;
+    try {
+      if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+        throw new AppError('NOT_FOUND', 'Клуб не найден', 404);
+      }
+      const club = await ClubMonth.findById(req.params.id);
+      if (!club) {
+        throw new AppError('NOT_FOUND', 'Клуб не найден', 404);
+      }
+      if (!req.file) {
+        throw new AppError('VALIDATION_ERROR', 'Аудиофайл не получен', 400);
+      }
+      if (!isAllowedPodcast(req.file)) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          'Недопустимый формат аудио (mp3, ogg, m4a, aac, wav)',
+          400
+        );
+      }
+
+      const podcastId = new mongoose.Types.ObjectId();
+      const relPath = path.posix.join(
+        'club-podcasts',
+        clubMonthKey(club.year, club.month),
+        `${podcastId}.mp3`
+      );
+      outPath = path.join(config.audio.basePath, relPath);
+      await fs.promises.mkdir(path.dirname(outPath), { recursive: true });
+      const tmpOut = `${outPath}.tmp.mp3`;
+
+      if (isMp3(req.file)) {
+        try {
+          await fs.promises.rename(req.file.path, tmpOut);
+        } catch (_e) {
+          await fs.promises.copyFile(req.file.path, tmpOut);
+        }
+      } else {
+        try {
+          await execFileAsync(
+            'ffmpeg',
+            ['-y', '-i', req.file.path, '-vn', '-c:a', 'libmp3lame', '-b:a', '128k', tmpOut],
+            { maxBuffer: 10 * 1024 * 1024 }
+          );
+        } catch (_e) {
+          fs.promises.unlink(tmpOut).catch(() => {});
+          throw new AppError(
+            'VALIDATION_ERROR',
+            'Не получилось перевести файл в mp3. Проверьте, что это аудио, или загрузите mp3',
+            400
+          );
+        }
+      }
+      await fs.promises.rename(tmpOut, outPath);
+
+      const duration = await probeSeconds(outPath);
+      club.podcasts.push({
+        _id: podcastId,
+        title: req.body.title,
+        audioFilename: relPath,
+        duration,
+        publishedAt: new Date(),
+      });
+      await club.save();
+      outPath = null; // файл привязан к клубу — не удалять в finally
+
+      if (req.body.notify) {
+        const podcast = club.podcasts.find((p) => String(p._id) === String(podcastId));
+        notifyPodcast(club.toObject(), podcast);
+      }
+
+      const book = await Book.findById(club.bookId).select('title bookSlug').lean();
+      return success(res, { club: serializeClub(club, book) });
+    } catch (err) {
+      if (outPath) {fs.promises.unlink(outPath).catch(() => {});}
+      return next(err);
+    } finally {
+      if (req.file && req.file.path) {
+        fs.promises.unlink(req.file.path).catch(() => {});
+      }
+    }
+  },
+  // Ошибка multer/validate — подчищаем временный файл.
+  (err, req, _res, next) => {
+    if (req.file && req.file.path) {
+      fs.promises.unlink(req.file.path).catch(() => {});
+    }
+    if (err instanceof multer.MulterError) {
+      return next(new AppError('VALIDATION_ERROR', 'Аудиофайл слишком большой', 400));
+    }
+    return next(err);
+  }
+);
+
+const podcastTitleSchema = z.object({
+  title: z.string().trim().min(1, 'Укажите название подкаста').max(200),
+});
+
+router.patch(
+  '/:id/podcasts/:podcastId',
+  validate(podcastTitleSchema),
+  async (req, res, next) => {
+    try {
+      if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+        throw new AppError('NOT_FOUND', 'Клуб не найден', 404);
+      }
+      const club = await ClubMonth.findById(req.params.id);
+      if (!club) {
+        throw new AppError('NOT_FOUND', 'Клуб не найден', 404);
+      }
+      const podcast = (club.podcasts || []).find(
+        (p) => String(p._id) === req.params.podcastId
+      );
+      if (!podcast) {
+        throw new AppError('NOT_FOUND', 'Подкаст не найден', 404);
+      }
+      podcast.title = req.body.title;
+      await club.save();
+      const book = await Book.findById(club.bookId).select('title bookSlug').lean();
+      return success(res, { club: serializeClub(club, book) });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+router.delete('/:id/podcasts/:podcastId', async (req, res, next) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      throw new AppError('NOT_FOUND', 'Клуб не найден', 404);
+    }
+    const club = await ClubMonth.findById(req.params.id);
+    if (!club) {
+      throw new AppError('NOT_FOUND', 'Клуб не найден', 404);
+    }
+    const podcast = (club.podcasts || []).find(
+      (p) => String(p._id) === req.params.podcastId
+    );
+    if (!podcast) {
+      throw new AppError('NOT_FOUND', 'Подкаст не найден', 404);
+    }
+    const file = podcast.audioFilename;
+    club.podcasts = club.podcasts.filter(
+      (p) => String(p._id) !== req.params.podcastId
+    );
+    await club.save();
+    if (file) {
+      fs.promises
+        .unlink(path.join(config.audio.basePath, file))
+        .catch(() => {});
+    }
+    const book = await Book.findById(club.bookId).select('title bookSlug').lean();
+    return success(res, { club: serializeClub(club, book) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/* ------------------------------------------------------------------ *
  *                          УДАЛЕНИЕ КЛУБА                           *
  * ------------------------------------------------------------------ */
 router.delete('/:id', async (req, res, next) => {
@@ -408,7 +690,14 @@ router.delete('/:id', async (req, res, next) => {
     }
 
     const bookId = String(club.bookId);
+    const podcastFiles = (club.podcasts || [])
+      .map((p) => p.audioFilename)
+      .filter(Boolean);
     await club.deleteOne();
+    // Файлы подкастов удалённого клуба (UPDATES-PLAN PD).
+    podcastFiles.forEach((f) => {
+      fs.promises.unlink(path.join(config.audio.basePath, f)).catch(() => {});
+    });
     await unmarkBookIfUnused(bookId, club._id);
 
     return success(res, { deleted: true, id: String(club._id) });
