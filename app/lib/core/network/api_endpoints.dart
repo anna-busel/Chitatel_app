@@ -15,7 +15,11 @@ class ApiEndpoints {
     defaultValue: 'https://api.chitatel.app',
   );
 
-  // Базовый URL с /api — для REST-запросов.
+  /// Основной хост (публично — для запасного адреса, core/network/host_switch.dart).
+  static const String host = _host;
+
+  // Базовый URL с /api — для REST-запросов. Фактический адрес запроса
+  // выбирает HostSwitch (основной или запасной ru.chitatel.app).
   static const String baseUrl = '$_host/api';
 
   // Базовый URL без /api — для Socket.io (он подключается к корню).
@@ -83,6 +87,13 @@ class ApiEndpoints {
   /// Body: { reason, comment? }. Жалоба на конкретное сообщение — отдельно,
   /// clubChatReport.
   static String userReport(String userId) => '/users/$userId/report';
+
+  /// GET /api/users/:id/profile — профиль участницы (F5, 30.11.2026):
+  /// имя, аватар, «о себе», число друзей, статус дружбы, публичные цитаты.
+  static String userProfile(String userId) => '/users/$userId/profile';
+
+  /// DELETE /api/friends/:userId — удалить из друзей / отозвать заявку.
+  static String friendRemove(String userId) => '/friends/$userId';
 
   /// POST /api/reports — жалоба на контент (A1/A3, 05.11.2026).
   /// Body: { targetType: 'review' | 'profile', targetId, reason, comment? }.
