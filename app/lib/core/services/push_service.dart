@@ -345,6 +345,8 @@ class PushService {
       case 'qa_answer':
       // Тариф 2: «через час встреча с Анной» — карточка встречи в клубе.
       case 'club_meeting':
+      // PD (30.11.2026): «Новый подкаст Анны» — клуб, вкладка «Разборы».
+      case 'club_podcast':
         router.go(Routes.club);
       // Дайджест Анне «N новых вопросов в чате клуба» — сразу вкладка «Чат».
       case 'qa_digest':
