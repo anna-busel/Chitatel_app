@@ -247,7 +247,13 @@ class ReviewTile extends ConsumerWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _Avatar(author: review.author),
+              // F7 (30.11.2026): аватар → профиль автора отзыва.
+              GestureDetector(
+                onTap: (isAuthed && review.author.id.isNotEmpty)
+                    ? () => context.push(Routes.userProfile(review.author.id))
+                    : null,
+                child: _Avatar(author: review.author),
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(

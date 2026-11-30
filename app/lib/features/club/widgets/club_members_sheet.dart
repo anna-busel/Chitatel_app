@@ -2,7 +2,9 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/router/routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/plural.dart';
@@ -420,7 +422,8 @@ class _ClubMembersSheetState extends ConsumerState<ClubMembersSheet> {
           }
           final m = _members[i];
           return ListTile(
-            onTap: () => _showMemberCard(context, m),
+            // F7 (30.11.2026): тап → профиль участницы (вместо мини-карточки).
+            onTap: () => GoRouter.of(context).push(Routes.userProfile(m.id)),
             contentPadding: const EdgeInsets.symmetric(horizontal: 20),
             leading: MemberAvatar(
               name: m.name,
@@ -449,53 +452,6 @@ class _ClubMembersSheetState extends ConsumerState<ClubMembersSheet> {
       ),
     );
   }
-}
-
-/// Мини-карточка участницы: аватар и имя. «Написать» не делаем (E2).
-void _showMemberCard(BuildContext context, ClubMember m) {
-  showDialog<void>(
-    context: context,
-    builder: (ctx) => Dialog(
-      backgroundColor: AppColors.cardBackground,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 28, 24, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            MemberAvatar(
-              name: m.name,
-              avatarUrl: m.avatarUrl,
-              isAdmin: m.isAdmin,
-              size: 88,
-            ),
-            const SizedBox(height: 14),
-            Text(
-              m.name,
-              style: AppTypography.serifSectionTitle,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            if (m.isAdmin) ...[
-              const SizedBox(height: 8),
-              const _HostBadge(),
-            ],
-            const SizedBox(height: 12),
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(
-                'Закрыть',
-                style: AppTypography.bodyMedium.copyWith(
-                  color: AppColors.terracotta,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
 }
 
 /// Бейдж «Ведущая».
