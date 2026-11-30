@@ -46,6 +46,8 @@ import '../../features/profile/screens/blocked_users_screen.dart';
 import '../../features/profile/screens/delete_account_screen.dart';
 import '../../features/profile/screens/change_password_screen.dart';
 import '../../features/profile/screens/purchase_email_screen.dart';
+import '../../features/social/screens/friends_screen.dart';
+import '../../features/social/screens/user_profile_screen.dart';
 
 // — Key для ShellRoute navigator —
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
@@ -368,6 +370,20 @@ final routerProvider = Provider<GoRouter>((ref) {
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const PurchaseEmailScreen(),
       ),
+      // Друзья и профиль участницы (F5/F6, 30.11.2026).
+      GoRoute(
+        path: Routes.friends,
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const FriendsScreen(),
+      ),
+      GoRoute(
+        path: Routes.userProfilePath,
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) {
+          final id = state.pathParameters['id'] ?? '';
+          return UserProfileScreen(userId: id);
+        },
+      ),
     ],
   );
 });
@@ -390,10 +406,13 @@ bool _authRequiresAccount(String location) {
     Routes.deleteAccount,
     Routes.changePassword,
     Routes.purchaseEmail,
+    Routes.friends,
   ];
   if (authOnly.contains(location)) return true;
   // Анализ цитаты — с path-параметром (/analysis/:quoteId).
   if (location.startsWith('/analysis/')) return true;
+  // Профиль участницы — только после регистрации (решение Анны 26.10).
+  if (location.startsWith('/user/')) return true;
   return false;
 }
 
