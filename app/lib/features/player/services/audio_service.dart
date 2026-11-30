@@ -81,6 +81,42 @@ class ChitatelAudioHandler extends BaseAudioHandler with SeekHandler {
   bool _previewMode = false;
   bool get isPreviewMode => _previewMode;
 
+  // — Подкаст Анны (PD, 30.11.2026) —
+  // Подкаст играет через этот же плеер (локскрин, фон, наушники), но это НЕ
+  // часть разбора: _currentBook = null (мини-плеер не показывается, управление
+  // прямо в списке во вкладке «Разборы»), прогресс на сервер не пишется,
+  // автоперехода нет. Позицию помним в памяти до перезапуска приложения.
+  String? _podcastId;
+  String? _podcastClubId;
+  final Map<String, int> _podcastPositions = {};
+  final _podcastIdController = BehaviorSubject<String?>.seeded(null);
+
+  /// id подкаста, загруженного в плеер (null — играет разбор или ничего).
+  String? get currentPodcastId => _podcastId;
+  bool get isPodcastMode => _podcastId != null;
+
+  /// Стрим id текущего подкаста — для строки подкаста в клубе.
+  ValueStream<String?> get podcastIdStream => _podcastIdController.stream;
+
+  /// Где остановились в подкасте (сек), 0 — не слушали в этом запуске.
+  int podcastPosition(String podcastId) => _podcastPositions[podcastId] ?? 0;
+
+  void _rememberPodcastPosition() {
+    final id = _podcastId;
+    if (id == null) return;
+    _podcastPositions[id] = _player.position.inSeconds;
+  }
+
+  /// Выйти из режима подкаста (запоминаем позицию). Вызывается перед загрузкой
+  /// разбора/превью и при закрытии плеера.
+  void _leavePodcast() {
+    if (_podcastId == null) return;
+    _rememberPodcastPosition();
+    _podcastId = null;
+    _podcastClubId = null;
+    _podcastIdController.add(null);
+  }
+
   // Куда вернуться после успешной покупки: часть + позиция (сек). Для превью —
   // часть 1 с секунды, где кончился отрывок; для платной части — её начало.
   int? _resumePart;
@@ -165,6 +201,7 @@ class ChitatelAudioHandler extends BaseAudioHandler with SeekHandler {
     // — дальше настоящее воспроизведение, прогресс снова пишется.
     await _flushProgress();
     _previewMode = false;
+    _leavePodcast();
 
     // Если стартовая часть/позиция не заданы — запрашиваем прогресс с сервера.
     int targetPart = startPartNumber ?? 1;
@@ -220,6 +257,7 @@ class ChitatelAudioHandler extends BaseAudioHandler with SeekHandler {
     final prevPart = _currentPartNumber;
     final prevPos = _player.position.inSeconds;
 
+    _leavePodcast();
     _previewMode = true;
     _currentBook = book;
     _currentPartNumber = 1;
@@ -260,6 +298,100 @@ class ChitatelAudioHandler extends BaseAudioHandler with SeekHandler {
       // Превью не загрузилось (сеть/404) — показываем шторку, чтобы плеер не
       // завис пустым: человек всё равно сможет купить.
       _paywallController.add(book);
+    }
+  }
+
+  /// Подкаст Анны (PD, 30.11.2026). Тот же плеер, что у разбора, чтобы
+  /// подкаст играл с выключенным экраном и управлялся с локскрина.
+  ///
+  /// Прогресс разбора, который играл до этого, сохраняется; сам подкаст в
+  /// прогресс не пишется. Повторный вызов для того же подкаста — play/pause.
+  Future<void> loadPodcast({
+    required String clubMonthId,
+    required String podcastId,
+    required String title,
+    required int durationSeconds,
+    String? coverImageUrl,
+  }) async {
+    if (_podcastId == podcastId) {
+      if (_player.playing) {
+        await pause();
+      } else {
+        await play();
+      }
+      return;
+    }
+
+    // Разбор, который играл, — сохранить и отпустить.
+    await _flushProgress();
+    _stopProgressTimer();
+    _rememberPodcastPosition();
+    _previewMode = false;
+    _currentBook = null;
+    _currentPartNumber = 1;
+    _resumePart = null;
+    _resumePosition = 0;
+
+    _podcastId = podcastId;
+    _podcastClubId = clubMonthId;
+    _podcastIdController.add(podcastId);
+
+    _currentArtUri = coverImageUrl == null || coverImageUrl.isEmpty
+        ? null
+        : await _coverCache.resolveArtUri(coverImageUrl);
+
+    await _loadPodcastUrl(
+      startPositionSeconds: podcastPosition(podcastId),
+      autoPlay: true,
+      title: title,
+      durationSeconds: durationSeconds,
+    );
+  }
+
+  Future<void> _loadPodcastUrl({
+    required int startPositionSeconds,
+    required bool autoPlay,
+    String? title,
+    int? durationSeconds,
+  }) async {
+    final id = _podcastId;
+    final clubId = _podcastClubId;
+    if (id == null || clubId == null) return;
+    try {
+      final audio = await _apiService.fetchPodcastUrl(
+        clubMonthId: clubId,
+        podcastId: id,
+      );
+      if (_podcastId != id) return; // пока грузили, включили другое
+      mediaItem.add(MediaItem(
+        id: 'podcast_$id',
+        album: 'Клуб ЧИТАТЕЛЬ',
+        title: title ?? (audio.title.isNotEmpty ? audio.title : 'Подкаст'),
+        artist: 'Подкаст Анны',
+        duration: Duration(seconds: durationSeconds ?? audio.duration),
+        artUri: _currentArtUri,
+        extras: {'podcastId': id, 'clubMonthId': clubId},
+      ));
+      final total = durationSeconds ?? audio.duration;
+      // Дослушанный до конца подкаст начинаем сначала.
+      final start =
+          total > 0 && startPositionSeconds >= total - 2 ? 0 : startPositionSeconds;
+      await _player.setUrl(
+        audio.audioUrl,
+        initialPosition: Duration(seconds: start),
+      );
+      if (autoPlay) {
+        await _player.play();
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[AudioHandler] _loadPodcastUrl failed: $e');
+      }
+      if (_podcastId == id) {
+        _leavePodcast();
+        mediaItem.add(null);
+      }
+      rethrow;
     }
   }
 
@@ -338,10 +470,31 @@ class ChitatelAudioHandler extends BaseAudioHandler with SeekHandler {
 
     if (_isRecovering) return; // защита от бесконечного цикла
 
+    final errorString = error.toString();
+    // Подкаст: протух signed URL — перезапросить и продолжить с того же места.
+    if (_podcastId != null) {
+      final expired = errorString.contains('410') ||
+          errorString.contains('403') ||
+          errorString.contains('Gone') ||
+          errorString.contains('Forbidden');
+      if (!expired) return;
+      _isRecovering = true;
+      try {
+        await _loadPodcastUrl(
+          startPositionSeconds: _player.position.inSeconds,
+          autoPlay: _player.playing,
+        );
+      } catch (_) {
+        // уже сброшено в _loadPodcastUrl
+      } finally {
+        _isRecovering = false;
+      }
+      return;
+    }
+
     final book = _currentBook;
     if (book == null) return;
 
-    final errorString = error.toString();
     final isUrlExpired = errorString.contains('410') ||
         errorString.contains('403') ||
         errorString.contains('Gone') ||
@@ -384,6 +537,7 @@ class ChitatelAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> pause() async {
     await _player.pause();
     _stopProgressTimer();
+    _rememberPodcastPosition();
     await _flushProgress();
   }
 
@@ -421,6 +575,7 @@ class ChitatelAudioHandler extends BaseAudioHandler with SeekHandler {
     _stopSleepTimer();
     await _player.stop();
 
+    _leavePodcast();
     _currentBook = null;
     _currentPartNumber = 1;
     _currentArtUri = null;
@@ -521,12 +676,22 @@ class ChitatelAudioHandler extends BaseAudioHandler with SeekHandler {
 
   void _onProcessingStateChanged(ProcessingState state) {
     if (state == ProcessingState.completed) {
-      if (_previewMode) {
+      if (_podcastId != null) {
+        _onPodcastEnded();
+      } else if (_previewMode) {
         _onPreviewEnded();
       } else {
         _onPartCompleted();
       }
     }
+  }
+
+  /// Подкаст дослушан: пауза, в следующий раз — сначала. Разбор не трогаем.
+  Future<void> _onPodcastEnded() async {
+    final id = _podcastId;
+    await _player.pause();
+    if (id != null) _podcastPositions[id] = 0;
+    await _player.seek(Duration.zero);
   }
 
   /// 5-мин превью закончилось — просим показать шторку покупки. Прогресс в
@@ -660,6 +825,7 @@ class ChitatelAudioHandler extends BaseAudioHandler with SeekHandler {
 
   void _startProgressTimer() {
     if (_previewMode) return; // в превью прогресс не пишем
+    if (_podcastId != null) return; // подкаст — не разбор
     _progressSaveTimer?.cancel();
     _progressSaveTimer = Timer.periodic(_progressSaveInterval, (_) {
       _flushProgress();
@@ -757,6 +923,7 @@ class ChitatelAudioHandler extends BaseAudioHandler with SeekHandler {
     await _eventSub?.cancel();
     await _sleepRemainingController.close();
     await _paywallController.close();
+    await _podcastIdController.close();
     await _player.dispose();
   }
 }
