@@ -18,6 +18,7 @@ class ClubMonth {
     required this.messageCount,
     this.partSchedule = const [],
     this.pinnedMessageId,
+    this.podcasts = const [],
   });
 
   /// MongoDB ObjectId как строка.
@@ -55,6 +56,9 @@ class ClubMonth {
   /// ID закреплённого сообщения (1 на клуб, только Анна закрепляет).
   final String? pinnedMessageId;
 
+  /// Подкасты Анны (PD, 30.11.2026), новые сверху. Старый сервер — пусто.
+  final List<ClubPodcast> podcasts;
+
   factory ClubMonth.fromJson(Map<String, dynamic> json) {
     final scheduleRaw = json['partSchedule'];
     final schedule = scheduleRaw is List
@@ -62,6 +66,15 @@ class ClubMonth {
             .map((e) => PartSchedule.fromJson(e as Map<String, dynamic>))
             .toList(growable: false)
         : const <PartSchedule>[];
+
+    final podcastsRaw = json['podcasts'];
+    final podcasts = podcastsRaw is List
+        ? podcastsRaw
+            .whereType<Map<String, dynamic>>()
+            .map(ClubPodcast.fromJson)
+            .where((p) => p.id.isNotEmpty)
+            .toList(growable: false)
+        : const <ClubPodcast>[];
 
     return ClubMonth(
       id: (json['_id'] ?? '').toString(),
@@ -78,6 +91,7 @@ class ClubMonth {
       messageCount: (json['messageCount'] as num?)?.toInt() ?? 0,
       partSchedule: schedule,
       pinnedMessageId: json['pinnedMessageId']?.toString(),
+      podcasts: podcasts,
     );
   }
 
@@ -90,6 +104,35 @@ class ClubMonth {
 
   /// Клуб ещё не начался (будущий).
   bool isFuture(DateTime now) => now.isBefore(startsAt);
+}
+
+/// Подкаст Анны в клубе (PD, 30.11.2026). Аудио — отдельным запросом
+/// (signed URL), см. ChitatelAudioHandler.loadPodcast.
+class ClubPodcast {
+  const ClubPodcast({
+    required this.id,
+    required this.title,
+    required this.durationSeconds,
+    required this.publishedAt,
+  });
+
+  final String id;
+  final String title;
+  final int durationSeconds;
+  final DateTime? publishedAt;
+
+  /// «Новый» — вышел за последние 7 дней.
+  bool isNew(DateTime now) =>
+      publishedAt != null && now.difference(publishedAt!).inDays < 7;
+
+  factory ClubPodcast.fromJson(Map<String, dynamic> json) {
+    return ClubPodcast(
+      id: (json['id'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      durationSeconds: (json['duration'] as num?)?.toInt() ?? 0,
+      publishedAt: _parseDate(json['publishedAt']),
+    );
+  }
 }
 
 /// Расписание открытия одной части (используется в табе «Разборы»).
