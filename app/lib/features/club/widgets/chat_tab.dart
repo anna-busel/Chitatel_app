@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:dio/dio.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../core/network/network_error.dart';
+import '../../../core/router/routes.dart';
 import '../../../core/storage/secure_storage.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
@@ -1761,6 +1763,11 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
                               onReplyTap: m.hasReply
                                   ? () => _jumpToMessage(m.replyToId)
                                   : null,
+                              // F7 (30.11.2026): аватар → профиль участницы.
+                              onAuthorTap: m.author.id.isEmpty
+                                  ? null
+                                  : () => GoRouter.of(context)
+                                      .push(Routes.userProfile(m.author.id)),
                               onReport: isMine
                                   ? null
                                   : () => _reportMessage(m),
