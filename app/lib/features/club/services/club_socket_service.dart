@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
-import '../../../core/network/api_endpoints.dart';
+import '../../../core/network/host_switch.dart';
 import '../../../core/storage/secure_storage.dart';
 import '../models/chat_message.dart';
 
@@ -205,7 +205,8 @@ class ClubSocketService {
 
     // Создаём подключение. autoConnect=false чтобы навесить обработчики до connect.
     _socket = io.io(
-      ApiEndpoints.socketBaseUrl,
+      // Тот же адрес, что у REST сейчас: основной или запасной (host_switch).
+      HostSwitch.instance.host,
       io.OptionBuilder()
           .setTransports(['websocket'])
           .disableAutoConnect()
@@ -267,7 +268,9 @@ class ClubSocketService {
       if (data is Map && data['message'] is Map) {
         try {
           final msg = ChatMessage.fromJson(
-            (data['message'] as Map).cast<String, dynamic>(),
+            HostSwitch.instance
+                .rewriteDeep((data['message'] as Map).cast<String, dynamic>())
+                as Map<String, dynamic>,
           );
           _eventsController.add(ChatNewMessageEvent(msg));
         } catch (e) {
@@ -290,7 +293,9 @@ class ClubSocketService {
       if (data is Map && data['message'] is Map) {
         try {
           final msg = ChatMessage.fromJson(
-            (data['message'] as Map).cast<String, dynamic>(),
+            HostSwitch.instance
+                .rewriteDeep((data['message'] as Map).cast<String, dynamic>())
+                as Map<String, dynamic>,
           );
           _eventsController.add(ChatMessageEditedEvent(msg));
         } catch (e) {
