@@ -12,6 +12,7 @@ const Quote = require('../models/Quote');
 const WeeklyReport = require('../models/WeeklyReport');
 const Progress = require('../models/Progress');
 const ChatReadState = require('../models/ChatReadState');
+const Friendship = require('../models/Friendship');
 const { deleteUserReviews } = require('../services/review.service');
 
 const router = Router();
@@ -204,6 +205,8 @@ router.delete(
       await Progress.deleteMany({ userId });
       await ChatReadState.deleteMany({ userId }); // V1: «прочитано до» в чатах
       await deleteUserReviews(userId);
+      // A4 (30.11.2026): друзья и заявки — в обе стороны.
+      await Friendship.deleteMany({ $or: [{ requesterId: userId }, { addresseeId: userId }] });
 
       // 3-6. Обезличиваем аккаунт и закрываем вход.
       await User.updateOne(
@@ -215,6 +218,8 @@ router.delete(
             name: 'Удалённый аккаунт',
             avatarUrl: null,
             avatarStoragePath: null,
+            bio: '',
+            purchaseEmails: [],
             passwordHash: null,
             pushToken: null,
             devices: [],

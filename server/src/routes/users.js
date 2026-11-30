@@ -8,6 +8,7 @@ const { AppError } = require('../middleware/error');
 const User = require('../models/User');
 const Friendship = require('../models/Friendship');
 const Report = require('../models/Report');
+const Quote = require('../models/Quote');
 
 /**
  * Блокировка участника участником + жалоба на пользователя (Фаза 6, A1).
@@ -21,6 +22,7 @@ const Report = require('../models/Report');
  *   DELETE /api/users/:id/block    — разблокировать
  *   GET    /api/users/blocked      — список заблокированных (экран в профиле)
  *   POST   /api/users/:id/report   — пожаловаться на пользователя целиком
+ *   GET    /api/users/:id/profile  — профиль участницы (F5)
  *
  * Что даёт блокировка: сообщения заблокированного не приходят в выдаче чата
  * (GET /api/club/chat, /chat/context, pinnedMessage, reply-снапшоты — фильтр
@@ -66,6 +68,83 @@ router.get('/blocked', async (req, res, next) => {
     }));
 
     return success(res, { blocked });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * GET /api/users/:id/profile
+ * Профиль участницы (F5, 30.11.2026). Видят все зарегистрированные (решение
+ * Анны 26.10). Блокировка в любую сторону, удалённый, забаненный или
+ * служебный аккаунт (staffOnly) → 404. Отдаёт: имя, аватар, «о себе», число
+ * друзей, статус дружбы со мной и публичные цитаты (без ИИ-анализа).
+ * Полка, фото и серия добавятся с G, H, I.
+ */
+const QUOTES_LIMIT = 30;
+
+function friendshipStatus(row, meId) {
+  if (!row) {return { status: 'none', requestId: null };}
+  if (row.status === 'accepted') {return { status: 'friends', requestId: null };}
+  return String(row.requesterId) === String(meId)
+    ? { status: 'outgoing', requestId: String(row._id) }
+    : { status: 'incoming', requestId: String(row._id) };
+}
+
+router.get('/:id/profile', async (req, res, next) => {
+  try {
+    const targetId = req.params.id;
+    assertObjectId(targetId);
+    const meId = String(req.user.userId);
+
+    const [me, target] = await Promise.all([
+      User.findById(meId).select('blockedUsers').lean(),
+      User.findById(targetId)
+        .select('name avatarUrl bio role isDeleted isBanned staffOnly blockedUsers')
+        .lean(),
+    ]);
+    const blockedEitherWay =
+      target &&
+      (((me && me.blockedUsers) || []).some((id) => String(id) === targetId) ||
+        (target.blockedUsers || []).some((id) => String(id) === meId));
+    if (!target || target.isDeleted || target.isBanned || target.staffOnly || blockedEitherWay) {
+      throw new AppError('NOT_FOUND', 'Пользователь не найден', 404);
+    }
+
+    const isMe = targetId === meId;
+    const [friendsCount, pair, quotes] = await Promise.all([
+      Friendship.countDocuments({
+        status: 'accepted',
+        $or: [{ requesterId: targetId }, { addresseeId: targetId }],
+      }),
+      isMe ? null : Friendship.findOne({ pairKey: Friendship.pairKeyOf(meId, targetId) }).lean(),
+      Quote.find({ userId: targetId, isPublic: true })
+        .select('text author bookTitle bookId createdAt')
+        .sort({ createdAt: -1 })
+        .limit(QUOTES_LIMIT)
+        .lean(),
+    ]);
+
+    return success(res, {
+      profile: {
+        id: targetId,
+        name: target.name || '',
+        avatarUrl: target.avatarUrl || null,
+        bio: target.bio || '',
+        isAdmin: target.role === 'admin',
+        isMe,
+        friendsCount,
+        friendship: isMe ? { status: 'me', requestId: null } : friendshipStatus(pair, meId),
+        quotes: quotes.map((q) => ({
+          id: String(q._id),
+          text: q.text,
+          author: q.author || null,
+          bookTitle: q.bookTitle || null,
+          bookId: q.bookId ? String(q.bookId) : null,
+          createdAt: q.createdAt,
+        })),
+      },
+    });
   } catch (err) {
     return next(err);
   }
