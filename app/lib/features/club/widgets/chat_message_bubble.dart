@@ -1,5 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../models/chat_message.dart';
@@ -432,8 +434,14 @@ class ChatMessageBubble extends StatelessWidget {
           )
         : const SizedBox.shrink();
 
+    // Ответ свайпом влево, как в Telegram (30.11.2026). Только если «Ответить»
+    // доступно; удалённые сообщения сюда не доходят (ранний return выше).
+    Widget swipeable(Widget row) => onReply == null
+        ? row
+        : _SwipeToReply(onReply: onReply!, child: row);
+
     if (isMine) {
-      return Padding(
+      return swipeable(Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
@@ -445,10 +453,10 @@ class ChatMessageBubble extends StatelessWidget {
             reactionsRow,
           ],
         ),
-      );
+      ));
     }
 
-    return Padding(
+    return swipeable(Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -470,7 +478,7 @@ class ChatMessageBubble extends StatelessWidget {
           reactionsRow,
         ],
       ),
-    );
+    ));
   }
 
   /// Long-press меню в стиле Telegram: всплывает по центру с анимацией
@@ -1375,5 +1383,180 @@ class _QuestionBadge extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Ответ свайпом влево, как в Telegram (30.11.2026).
+///
+/// Сообщение тянется влево (до [_maxShift]), справа проявляется стрелка
+/// «Ответить». Дотянули до [_threshold] — лёгкая вибрация; отпустили после
+/// порога — вызывается [onReply] (то же, что «Ответить» в меню). Затем
+/// сообщение плавно возвращается на место.
+///
+/// Свайп вправо этот виджет НЕ забирает ([_LeftSwipeRecognizer]): он уходит
+/// в TabBarView клуба, чтобы со вкладки «Чат» по-прежнему можно было
+/// перелистнуть на «Разборы».
+class _SwipeToReply extends StatefulWidget {
+  const _SwipeToReply({required this.onReply, required this.child});
+
+  final VoidCallback onReply;
+  final Widget child;
+
+  @override
+  State<_SwipeToReply> createState() => _SwipeToReplyState();
+}
+
+class _SwipeToReplyState extends State<_SwipeToReply>
+    with SingleTickerProviderStateMixin {
+  static const double _threshold = 56;
+  static const double _maxShift = 80;
+
+  double _dx = 0;
+  double _releaseFrom = 0;
+  bool _armed = false;
+  late final AnimationController _back;
+
+  @override
+  void initState() {
+    super.initState();
+    _back = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+    )..addListener(() {
+        setState(() {
+          _dx = _releaseFrom * (1 - Curves.easeOut.transform(_back.value));
+        });
+      });
+  }
+
+  @override
+  void dispose() {
+    _back.dispose();
+    super.dispose();
+  }
+
+  void _onStart(DragStartDetails _) {
+    _back.stop();
+    _armed = false;
+  }
+
+  void _onUpdate(DragUpdateDetails d) {
+    final next = (_dx + d.delta.dx).clamp(-_maxShift, 0.0);
+    final armed = -next >= _threshold;
+    if (armed && !_armed) {
+      HapticFeedback.lightImpact();
+    }
+    setState(() {
+      _dx = next;
+      _armed = armed;
+    });
+  }
+
+  void _onEnd(DragEndDetails _) {
+    if (_armed) {
+      widget.onReply();
+    }
+    _release();
+  }
+
+  void _release() {
+    _armed = false;
+    if (_dx == 0) return;
+    _releaseFrom = _dx;
+    _back.forward(from: 0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = (-_dx / _threshold).clamp(0.0, 1.0);
+    return RawGestureDetector(
+      behavior: HitTestBehavior.translucent,
+      gestures: <Type, GestureRecognizerFactory>{
+        _LeftSwipeRecognizer:
+            GestureRecognizerFactoryWithHandlers<_LeftSwipeRecognizer>(
+          () => _LeftSwipeRecognizer(debugOwner: this),
+          (r) {
+            r
+              ..onStart = _onStart
+              ..onUpdate = _onUpdate
+              ..onEnd = _onEnd
+              ..onCancel = _release;
+          },
+        ),
+      },
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          if (progress > 0)
+            Positioned(
+              right: 8,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: Opacity(
+                  opacity: progress,
+                  child: Transform.scale(
+                    scale: 0.6 + 0.4 * progress,
+                    child: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: AppColors.beige,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.reply,
+                        size: 18,
+                        color: _armed
+                            ? AppColors.terracotta
+                            : AppColors.textTertiary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          Transform.translate(
+            offset: Offset(_dx, 0),
+            child: widget.child,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Горизонтальный drag, который принимается только при движении ВЛЕВО.
+/// Пока палец уходит вправо, распознаватель жест не забирает, и его получает
+/// TabBarView (листание вкладок клуба).
+class _LeftSwipeRecognizer extends HorizontalDragGestureRecognizer {
+  _LeftSwipeRecognizer({super.debugOwner});
+
+  double _accumulatedDx = 0;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    _accumulatedDx = 0;
+    super.addAllowedPointer(event);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerMoveEvent) {
+      _accumulatedDx += event.delta.dx;
+    }
+    super.handleEvent(event);
+  }
+
+  @override
+  bool hasSufficientGlobalDistanceToAccept(
+    PointerDeviceKind pointerDeviceKind,
+    double? deviceTouchSlop,
+  ) {
+    return _accumulatedDx < 0 &&
+        super.hasSufficientGlobalDistanceToAccept(
+          pointerDeviceKind,
+          deviceTouchSlop,
+        );
   }
 }
