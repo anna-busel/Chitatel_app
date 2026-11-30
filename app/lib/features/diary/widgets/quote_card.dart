@@ -20,11 +20,15 @@ class QuoteCard extends StatelessWidget {
     required this.quote,
     this.onTapAnalysis,
     this.onDelete,
+    this.onTogglePublic,
   });
 
   final QuoteModel quote;
   final VoidCallback? onTapAnalysis;
   final VoidCallback? onDelete;
+
+  /// «Показывать в профиле» (F4). Если null — переключателя нет.
+  final Future<void> Function(bool isPublic)? onTogglePublic;
 
   String _formatDate(DateTime date) {
     const months = [
@@ -100,8 +104,79 @@ class QuoteCard extends StatelessWidget {
             const SizedBox(height: 12),
             _AiStatusRow(quote: quote, onTapAnalysis: onTapAnalysis),
           ],
+          if (onTogglePublic != null) ...[
+            const SizedBox(height: 8),
+            _PublicToggle(
+              key: ValueKey('public-${quote.id}'),
+              initial: quote.isPublic,
+              onChanged: onTogglePublic!,
+            ),
+          ],
         ],
       ),
+    );
+  }
+}
+
+/// «Показывать в профиле»: переключается сразу, при ошибке сервера
+/// возвращается назад.
+class _PublicToggle extends StatefulWidget {
+  const _PublicToggle({
+    super.key,
+    required this.initial,
+    required this.onChanged,
+  });
+
+  final bool initial;
+  final Future<void> Function(bool isPublic) onChanged;
+
+  @override
+  State<_PublicToggle> createState() => _PublicToggleState();
+}
+
+class _PublicToggleState extends State<_PublicToggle> {
+  late bool _value = widget.initial;
+  bool _busy = false;
+
+  Future<void> _set(bool v) async {
+    if (_busy) return;
+    setState(() {
+      _value = v;
+      _busy = true;
+    });
+    try {
+      await widget.onChanged(v);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _value = !v);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Не удалось изменить. Попробуйте ещё раз'),
+        backgroundColor: AppColors.error,
+      ));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        const Icon(
+          Icons.person_outline,
+          size: 16,
+          color: AppColors.textMetadata,
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text('Показывать в профиле', style: AppTypography.small),
+        ),
+        Switch.adaptive(
+          value: _value,
+          activeColor: AppColors.terracotta,
+          onChanged: _busy ? null : _set,
+        ),
+      ],
     );
   }
 }

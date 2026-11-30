@@ -12,6 +12,7 @@ import '../models/quote.dart';
 import '../providers/diary_provider.dart';
 import '../widgets/quote_card.dart';
 import '../widgets/quote_sheet.dart';
+import '../../social/services/social_service.dart';
 
 /// Дневник (MASTER 4.24).
 ///
@@ -201,6 +202,10 @@ class _DiaryScreenState extends ConsumerState<DiaryScreen> {
                                           context.push(Routes.analysis(quote.id))
                                       : null,
                               onDelete: () => _confirmDelete(context, ref, quote),
+                              // F4 (30.11.2026): «Показывать в профиле».
+                              onTogglePublic: (v) => ref
+                                  .read(socialServiceProvider)
+                                  .setQuotePublic(quote.id, v),
                             ),
                         ],
                       ],
