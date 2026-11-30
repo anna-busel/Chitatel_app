@@ -68,6 +68,20 @@ class PlayerApiService {
     return AudioUrlResponse.fromJson(data);
   }
 
+  /// GET /api/club/:clubMonthId/podcasts/:podcastId/audio → signed URL
+  /// подкаста Анны (PD, 30.11.2026). partNumber в ответе 0.
+  Future<AudioUrlResponse> fetchPodcastUrl({
+    required String clubMonthId,
+    required String podcastId,
+  }) async {
+    final response = await _api.dio.get(
+      ApiEndpoints.clubPodcastAudio(clubMonthId, podcastId),
+    );
+    final body = response.data as Map<String, dynamic>;
+    final data = body['data'] as Map<String, dynamic>? ?? const {};
+    return AudioUrlResponse.fromJson(data);
+  }
+
   /// GET /api/books/:bookId/preview → подписанный URL 5-мин превью (без покупки).
   /// 404, если у разбора нет превью (previewAudioFilename == null).
   Future<AudioUrlResponse> fetchPreviewUrl({required String bookId}) async {

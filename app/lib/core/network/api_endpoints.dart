@@ -172,6 +172,10 @@ class ApiEndpoints {
   /// GET /api/club/:clubMonthId — конкретный клуб (для архивных или будущих).
   static String clubById(String clubMonthId) => '/club/$clubMonthId';
 
+  /// Подкаст Анны (PD, 30.11.2026): свежий signed URL на mp3.
+  static String clubPodcastAudio(String clubMonthId, String podcastId) =>
+      '/club/$clubMonthId/podcasts/$podcastId/audio';
+
   /// GET /api/club/:clubMonthId/mentionable — список кого можно упомянуть
   /// через @ (задача 4.9). Сейчас = админы (Анна). Возвращает
   /// { mentionable: [{ id, name, avatarUrl, isAdmin }] }.
