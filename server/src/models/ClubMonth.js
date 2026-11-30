@@ -46,6 +46,20 @@ const meetingSchema = new mongoose.Schema({
   reminderSentAt: { type: Date, default: null },
 });
 
+// Подкасты Анны (UPDATES-PLAN PD, 30.11.2026): отдельные выпуски внутри
+// клуба, НЕ части разбора — прогресс разбора их не касается. Файл всегда mp3
+// (ogg/m4a/wav админка конвертирует ffmpeg при загрузке), лежит в
+// <AUDIO_BASE_PATH>/club-podcasts/<YYYY-MM>/<id>.mp3, отдаётся через signed URL
+// (GET /api/club/:id/podcasts/:podcastId/audio). audioFilename наружу не
+// отдаём: resolveClubAccess кладёт в req.club только id, название, длительность
+// и дату (serializePodcasts).
+const podcastSchema = new mongoose.Schema({
+  title: { type: String, required: true, maxlength: 200 },
+  audioFilename: { type: String, required: true },
+  duration: { type: Number, default: 0 }, // секунды
+  publishedAt: { type: Date, default: Date.now },
+});
+
 const clubMonthSchema = new mongoose.Schema(
   {
     // Идентификация месяца
@@ -88,6 +102,9 @@ const clubMonthSchema = new mongoose.Schema(
 
     // Встречи Тарифа 2 этого месяца (см. meetingSchema выше).
     meetings: { type: [meetingSchema], default: [] },
+
+    // Подкасты Анны этого клуба (см. podcastSchema выше).
+    podcasts: { type: [podcastSchema], default: [] },
 
     // Пуши чата клуба (решение Анны 07.11.2026, services/club-chat-push):
     // lastAnnaPushAt — антиспам пуша «Анна написала» (с 15.11.2026 пуш о

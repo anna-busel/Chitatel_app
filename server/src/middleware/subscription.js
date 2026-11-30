@@ -465,6 +465,8 @@ const resolveClubAccess = async (req, _res, next) => {
       // req.clubMeetings: массив — если у неё Тариф 2 на этот клуб, null — нет.
       const clubWithoutMeetings = { ...club };
       delete clubWithoutMeetings.meetings;
+      // Подкасты — без имён файлов (аудио только по signed URL).
+      clubWithoutMeetings.podcasts = serializePodcasts(club);
       req.club = clubWithoutMeetings;
       req.clubAccess = access;
       req.clubMeetings = hasTier2ForClub(user, club, new Date())
@@ -543,6 +545,21 @@ function hasTier2ForClub(user, club, now = new Date()) {
  * Встречи клуба для отдачи участнице. reminderSentAt — служебное поле
  * планировщика, наружу не нужно.
  */
+/**
+ * Подкасты Анны для приложения (UPDATES-PLAN PD): новые сверху, без
+ * audioFilename. Аудио — GET /api/club/:id/podcasts/:podcastId/audio.
+ */
+function serializePodcasts(club) {
+  return (club.podcasts || [])
+    .map((p) => ({
+      id: String(p._id),
+      title: p.title,
+      duration: p.duration || 0,
+      publishedAt: p.publishedAt,
+    }))
+    .sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt));
+}
+
 function serializeMeetings(club) {
   return (club.meetings || [])
     .map((m) => ({
@@ -558,6 +575,7 @@ module.exports = {
   nextTier2Months,
   hasTier2ForClub,
   serializeMeetings,
+  serializePodcasts,
   requireSubscription,
   requireAdmin,
   resolveClubAccess,
