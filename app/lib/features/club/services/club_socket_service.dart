@@ -68,7 +68,7 @@ class ChatReactionUpdatedEvent extends ClubSocketEvent {
 }
 
 /// «Тоже интересно» у вопроса изменилось (D3, раздел «Вопросы»).
-/// Приходит только число — interestedByMe у каждой своя, его не трогаем.
+/// Приходит только число — interestedByMe у каждой своё, его не трогаем.
 class QAUpdatedEvent extends ClubSocketEvent {
   const QAUpdatedEvent({
     required this.questionId,
