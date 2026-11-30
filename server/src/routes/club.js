@@ -29,6 +29,7 @@ const ChatMessage = require('../models/ChatMessage');
 const QAQuestion = require('../models/QAQuestion');
 const Report = require('../models/Report');
 const Book = require('../models/Book');
+const { generateSignedUrl } = require('../services/audio.service');
 
 const { ALLOWED_REACTIONS } = ChatMessage;
 
@@ -455,6 +456,37 @@ router.get('/:clubMonthId', resolveClubAccess, async (req, res, next) => {
     return next(err);
   }
 });
+
+/**
+ * GET /api/club/:clubMonthId/podcasts/:podcastId/audio
+ * Подкаст Анны (UPDATES-PLAN PD, 30.11.2026): свежий signed URL на mp3.
+ * Доступ — как к самому клубу (resolveClubAccess: текущий оплаченный месяц,
+ * архивное окно, админ). Ответ: { audioUrl, duration, title }.
+ */
+router.get(
+  '/:clubMonthId/podcasts/:podcastId/audio',
+  resolveClubAccess,
+  async (req, res, next) => {
+    try {
+      const club = await ClubMonth.findById(req.club._id)
+        .select('podcasts')
+        .lean();
+      const podcast = ((club && club.podcasts) || []).find(
+        (p) => String(p._id) === String(req.params.podcastId)
+      );
+      if (!podcast || !podcast.audioFilename) {
+        throw new AppError('NOT_FOUND', 'Подкаст не найден', 404);
+      }
+      return success(res, {
+        audioUrl: generateSignedUrl(podcast.audioFilename),
+        duration: podcast.duration || 0,
+        title: podcast.title,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
 
 /* ------------------------------------------------------------------ *
  *                              ЧАТ                                   *
