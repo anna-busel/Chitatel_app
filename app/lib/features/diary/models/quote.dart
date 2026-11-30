@@ -16,6 +16,7 @@ class QuoteModel {
     this.bookId,
     this.audioTimestamp,
     this.aiAnalysis,
+    this.isPublic = false,
   });
 
   final String id;
@@ -27,6 +28,9 @@ class QuoteModel {
   final String aiStatus;
   final AiAnalysis? aiAnalysis;
   final DateTime createdAt;
+
+  /// «Показывать в профиле» (F4, 30.11.2026): видят другие участницы.
+  final bool isPublic;
 
   bool get hasAnalysis => aiStatus == 'ready' && aiAnalysis != null;
   bool get isAnalyzing => aiStatus == 'pending';
@@ -49,6 +53,7 @@ class QuoteModel {
           : null,
       createdAt: DateTime.tryParse((json['createdAt'] ?? '').toString()) ??
           DateTime.now(),
+      isPublic: json['isPublic'] == true,
     );
   }
 }

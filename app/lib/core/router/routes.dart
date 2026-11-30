@@ -45,6 +45,13 @@ class Routes {
   /// «Привязать другую почту» (27.11.2026): подтверждение почты кодом.
   static const String purchaseEmail = '/purchase-email';
 
+  /// Друзья: заявки и список (F6, 30.11.2026).
+  static const String friends = '/friends';
+
+  /// Профиль участницы (F5/F6, 30.11.2026).
+  static String userProfile(String userId) => '/user/$userId';
+  static const String userProfilePath = '/user/:id';
+
   // — Дневник (Фаза 5) —
 
   /// Экран анализа цитаты (4.25). Открывается из дневника.
