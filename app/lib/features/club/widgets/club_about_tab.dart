@@ -10,6 +10,7 @@ import '../../../shared/widgets/book_cover_image.dart';
 import '../../../shared/widgets/listen_button.dart';
 import '../../book/widgets/book_parts_list.dart';
 import '../models/club_month.dart';
+import 'club_podcasts_section.dart';
 
 /// Таб «Разборы» на экране клуба. Источник: MASTER.md секция 4.21.
 ///
@@ -19,6 +20,7 @@ import '../models/club_month.dart';
 /// - Кнопка запуска → плеер (продолжает с сохранённого места)
 /// - Список аудио-частей: тап по строке → плеер с этой части
 /// - Описание книги (если есть в bookJson)
+/// - Подкасты Анны под частями (PD, 30.11.2026, ClubPodcastsSection)
 /// - Расписание открытия частей (если задано в клубе)
 ///
 /// ⚠️ 1.0.2 (01.09.2026) — ЧАСТИ ПЕРЕЕХАЛИ СЮДА. Раньше кнопка «Слушать
@@ -197,6 +199,9 @@ class ClubAboutTab extends StatelessWidget {
                 ],
               ),
             ],
+
+            // — Подкасты Анны (PD, 30.11.2026) — тем же экраном, под частями.
+            ClubPodcastsSection(club: club, coverImageUrl: coverImageUrl),
 
             // — Расписание частей —
             if (club.partSchedule.isNotEmpty) ...[
