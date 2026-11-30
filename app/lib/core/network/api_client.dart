@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'api_endpoints.dart';
+import 'host_switch.dart';
 import 'network_error.dart';
 import '../storage/secure_storage.dart';
 import '../../features/auth/providers/auth_provider.dart';
@@ -38,6 +39,7 @@ class ApiClient {
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: _onRequest,
+        onResponse: _onResponse,
         onError: _onError,
       ),
     );
@@ -67,6 +69,15 @@ class ApiClient {
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) async {
+    // Запасной адрес (30.11.2026): запрос уходит на тот адрес, который сейчас
+    // работает. Повтор на другом адресе (__host_retry__) уже несёт свой.
+    final hosts = HostSwitch.instance;
+    await hosts.ensureLoaded();
+    if (options.extra['__host_retry__'] != true &&
+        hosts.isOurApiBase(options.baseUrl)) {
+      options.baseUrl = hosts.apiBase;
+    }
+
     final storage = _ref.read(secureStorageProvider);
     var token = await storage.getAccessToken();
 
@@ -110,12 +121,56 @@ class ApiClient {
     }
   }
 
+  /// Ответ пришёл через запасной адрес — ссылки на аудио и картинки в нём
+  /// переписываем на него же (сервер отдаёт их с api.chitatel.app).
+  void _onResponse(
+    Response<dynamic> response,
+    ResponseInterceptorHandler handler,
+  ) {
+    final hosts = HostSwitch.instance;
+    if (hosts.isFallbackBase(response.requestOptions.baseUrl)) {
+      response.data = hosts.rewriteDeep(response.data, toFallback: hosts.enabled);
+    }
+    handler.next(response);
+  }
+
+  /// Сеть не отвечает — один раз пробуем тот же запрос на другом адресе
+  /// (основной ↔ запасной ru.chitatel.app). Получилось — запоминаем адрес.
+  Future<Response<dynamic>?> _retryOnOtherHost(DioException err) async {
+    final hosts = HostSwitch.instance;
+    final opts = err.requestOptions;
+    if (!hosts.enabled ||
+        opts.extra['__host_retry__'] == true ||
+        !hosts.isOurApiBase(opts.baseUrl) ||
+        !isConnectionError(err)) {
+      return null;
+    }
+    final otherBase = opts.baseUrl == hosts.apiBase ? hosts.otherApiBase : hosts.apiBase;
+    try {
+      opts.baseUrl = otherBase;
+      opts.extra['__host_retry__'] = true;
+      final response = await _dio.fetch<dynamic>(opts);
+      // Ссылки в ответе уже переписаны в _onResponse (по baseUrl запроса).
+      await hosts.settle(fallback: hosts.isFallbackBase(otherBase));
+      return response;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// На 401 пробуем refresh token. Один refresh на все параллельные 401:
   /// первый запускает обновление, остальные ждут тот же _refreshFuture.
   Future<void> _onError(
     DioException err,
     ErrorInterceptorHandler handler,
   ) async {
+    // Нет сети до основного адреса — пробуем запасной (и наоборот).
+    if (err.response == null && isConnectionError(err)) {
+      final viaOther = await _retryOnOtherHost(err);
+      if (viaOther != null) return handler.resolve(viaOther);
+      return handler.next(err);
+    }
+
     // Не 401 — пропускаем дальше как есть.
     if (err.response?.statusCode != 401) {
       return handler.next(err);
@@ -188,8 +243,9 @@ class ApiClient {
     }
 
     try {
+      await HostSwitch.instance.ensureLoaded();
       final response = await Dio(
-        BaseOptions(baseUrl: ApiEndpoints.baseUrl),
+        BaseOptions(baseUrl: HostSwitch.instance.apiBase),
       ).post(
         ApiEndpoints.refresh,
         data: {'refreshToken': refreshToken},
