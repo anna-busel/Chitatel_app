@@ -157,6 +157,7 @@ class ChatMessageBubble extends StatelessWidget {
     this.onEdit,
     this.onDelete,
     this.onReplyTap,
+    this.onAuthorTap,
     this.onPinToggle,
   });
 
@@ -198,6 +199,9 @@ class ChatMessageBubble extends StatelessWidget {
 
   /// Тап по reply-превью → переход к оригинальному сообщению.
   final VoidCallback? onReplyTap;
+
+  /// Тап по аватару автора → профиль участницы (F7, 30.11.2026).
+  final VoidCallback? onAuthorTap;
 
   /// Закрепить/открепить (4.10). Передаётся только для админа. Аргумент —
   /// новое состояние (true = закрепить, false = открепить).
@@ -465,10 +469,14 @@ class ChatMessageBubble extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               showAvatar
-                  ? _Avatar(
-                      name: message.author.name,
-                      avatarUrl: message.author.avatarUrl,
-                      isAdmin: authorIsAdmin,
+                  ? GestureDetector(
+                      onTap: onAuthorTap,
+                      behavior: HitTestBehavior.opaque,
+                      child: _Avatar(
+                        name: message.author.name,
+                        avatarUrl: message.author.avatarUrl,
+                        isAdmin: authorIsAdmin,
+                      ),
                     )
                   : const SizedBox(width: 32),
               const SizedBox(width: 8),
