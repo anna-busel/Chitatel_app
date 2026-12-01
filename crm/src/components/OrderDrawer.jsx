@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import Drawer from './Drawer';
-import Soon from './Soon';
 import { useToast } from './Toast';
 import { useAuth } from '../auth/AuthContext';
 import {
   addOrderComment, addOrderPayment, applyOrderPromo, confirmOrderPayment, deleteOrderPayment, fakeOrder, getOrder,
-  orderMeta, patchOrder, refundOrder, restoreOrder,
+  orderMeta, orderPayLink, patchOrder, refundOrder, resendPaidLetter, restoreOrder, sendOrderPayLink,
 } from '../api/crm';
 import { fmtD, money, orderStatus, pill } from '../utils';
 
@@ -16,8 +15,9 @@ import { fmtD, money, orderStatus, pill } from '../utils';
  * Позиция и цена меняются только до первого платежа (решение 28.10).
  * «Изменить заказ» после оплаты — удаление ошибочного платежа с причиной.
  * Заказы App Store / Google Play — только просмотр и комментарии.
- * Неактивны «скоро»: «Скопировать ссылку на оплату» (страницы оплаты, E3),
- * «Отправить на почту» и «Отправить письмо после оплаты ещё раз» (письма, F).
+ * «Скопировать ссылку на оплату» — pay.chitatel.app/o/<num> (E3); «Отправить на почту»
+ * и «Отправить письмо после оплаты ещё раз» — письма CRM (F2). Пока почтовый
+ * сервис не подключён, сервер отвечает, что письмо не ушло.
  */
 
 /** Текст ошибки API: первое поле из details (ошибки формы) или message. */
@@ -307,6 +307,35 @@ export default function OrderDrawer({ id, onClose, onChanged, onOpenClient }) {
     setFakeAsk(false);
     if (next) toast(`Заказ #${next.num} помечен как ложный.`);
   };
+  const copyPayLink = async () => {
+    try {
+      const { url } = await orderPayLink(o.id);
+      try {
+        await navigator.clipboard.writeText(url);
+        toast('Ссылка на оплату скопирована.');
+      } catch (_e) {
+        window.prompt('Ссылка на оплату', url);
+      }
+    } catch (err) {
+      toast(errText(err));
+    }
+  };
+  const doSendPayLink = async () => {
+    try {
+      const r = await sendOrderPayLink(o.id);
+      toast(r.mail.text);
+    } catch (err) {
+      toast(errText(err));
+    }
+  };
+  const doResendPaid = async () => {
+    try {
+      const r = await resendPaidLetter(o.id);
+      toast(r.mail.text);
+    } catch (err) {
+      toast(errText(err));
+    }
+  };
   const doRestore = async () => {
     const next = await act(() => restoreOrder(o.id));
     if (next) toast(`Заказ #${next.num} возвращён в работу.`);
@@ -338,12 +367,14 @@ export default function OrderDrawer({ id, onClose, onChanged, onOpenClient }) {
         </span>
       )}
       {!o.readOnly && (o.status === 'paid' || o.status === 'free') && (
-        <div><Soon hint="письма — блок F">Отправить письмо после оплаты ещё раз</Soon></div>
+        <div>{canOrders && <button className="btn-s" type="button" disabled={busy} onClick={doResendPaid}>Отправить письмо после оплаты ещё раз</button>}</div>
       )}
       {unpaid && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          <Soon hint="страницы оплаты — задача E3">Скопировать ссылку на оплату</Soon>
-          <Soon hint="письма — блок F">Отправить на почту</Soon>
+          {canOrders && !o.readOnly && ['new', 'partial'].includes(o.status) && (
+            <button className="btn-s" type="button" disabled={busy} onClick={copyPayLink} style={{ minHeight: 38 }}>Скопировать ссылку на оплату</button>
+          )}
+          {canOrders && <button className="btn-s" type="button" disabled={busy} onClick={doSendPayLink} style={{ minHeight: 38 }}>Отправить ссылку на почту</button>}
           {canOrders && o.actions.fake && !fakeAsk && (
             <button className="btn-d" type="button" onClick={() => setFakeAsk(true)} style={{ minHeight: 38 }}>Пометить ложным…</button>
           )}

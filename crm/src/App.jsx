@@ -7,6 +7,7 @@ import SectionStub from './pages/SectionStub';
 import Clients from './pages/Clients';
 import Orders from './pages/Orders';
 import Today from './pages/Today';
+import Products from './pages/Products';
 import { SECTIONS } from './sections';
 
 function RequireAuth({ children }) {
@@ -33,8 +34,8 @@ function RequireAuth({ children }) {
   return children;
 }
 
-// Готовые экраны (CRM-PLAN D1, D4, D7); остальные разделы — заглушка до своей задачи.
-const PAGES = { today: Today, clients: Clients, orders: Orders };
+// Готовые экраны (CRM-PLAN D1, D4, D7, E1–E3); остальные разделы — заглушка до своей задачи.
+const PAGES = { today: Today, clients: Clients, orders: Orders, products: Products };
 
 function Section({ section }) {
   const { can } = useAuth();

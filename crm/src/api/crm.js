@@ -95,3 +95,37 @@ export const getNotifications = () => api('/api/crm/notifications');
 /** Отметить прочитанными: ids — список, или all — «Прочитать все». → { unread } */
 export const readNotifications = ({ ids, all }) =>
   api('/api/crm/notifications/read', { method: 'POST', body: all ? { all: true } : { ids } });
+
+// --- продукты (E1) ----------------------------------------------------------
+
+/** → { chip, counts, items } */
+export const listProducts = ({ chip, q } = {}) => api(`/api/crm/products${qs({ chip, q })}`);
+/** → { books, packages, clubMonths, cats, currencies } */
+export const productsMeta = () => api('/api/crm/products/meta');
+export const getProduct = (id) => api(`/api/crm/products/${id}`);
+export const createProduct = (body) => api('/api/crm/products', { method: 'POST', body });
+export const patchProduct = (id, body) => api(`/api/crm/products/${id}`, { method: 'PATCH', body });
+export const archiveProduct = (id) => api(`/api/crm/products/${id}/archive`, { method: 'POST', body: {} });
+export const restoreProduct = (id) => api(`/api/crm/products/${id}/restore`, { method: 'POST', body: {} });
+export const sellClubMonth = (clubMonthId, price) =>
+  api('/api/crm/products/sell-month', { method: 'POST', body: price === undefined ? { clubMonthId } : { clubMonthId, price } });
+
+// --- промокоды (E2) ---------------------------------------------------------
+
+/** → { items } */
+export const listPromos = () => api('/api/crm/promos');
+export const createPromo = (body) => api('/api/crm/promos', { method: 'POST', body });
+export const patchPromo = (id, body) => api(`/api/crm/promos/${id}`, { method: 'PATCH', body });
+export const deletePromo = (id) => api(`/api/crm/promos/${id}`, { method: 'DELETE', body: {} });
+
+// --- страницы оплаты (E3) ---------------------------------------------------
+
+/** Ссылка на оплату заказа. → { url } */
+export const orderPayLink = (id) => api(`/api/crm/orders/${id}/pay-link`, { method: 'POST', body: {} });
+
+// --- письма по заказу (F2) --------------------------------------------------
+
+/** → { url, mail: { status, text } } */
+export const sendOrderPayLink = (id) => api(`/api/crm/orders/${id}/pay-link/send`, { method: 'POST', body: {} });
+/** → { mail: { status, text } } */
+export const resendPaidLetter = (id) => api(`/api/crm/orders/${id}/paid-letter`, { method: 'POST', body: {} });
