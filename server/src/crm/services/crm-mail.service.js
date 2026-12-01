@@ -1,0 +1,261 @@
+const crypto = require('crypto');
+const config = require('../../config');
+const logger = require('../../config/logger');
+const CrmSend = require('../models/CrmSend');
+const CrmClient = require('../models/CrmClient');
+const CrmProduct = require('../models/CrmProduct');
+const Package = require('../../models/Package');
+const Book = require('../../models/Book');
+
+/**
+ * Письма CRM клиенткам (CRM-PLAN F1–F3, 01.12.2026).
+ *
+ * Отправка — SMTP из config.crmMail: сервис (Amazon SES, Яндекс Postbox,
+ * Unisender Go, Mailtrap) меняется переменными окружения, код тот же.
+ * Пока сервис не выбран и переменные не заданы — письма не уходят, а запись
+ * в CrmSend получает статус 'skipped' (видно, что не ушло, можно отправить позже).
+ *
+ * Письма об операциях (после оплаты, ссылка на оплату) уходят всегда.
+ * Рекламные (marketing: true) — только тем, кто не отписался, с заголовком
+ * List-Unsubscribe и ссылкой отписки (F3).
+ */
+
+let nodemailer = null;
+try {
+  // eslint-disable-next-line global-require
+  nodemailer = require('nodemailer');
+} catch (err) {
+  logger.warn('Пакет nodemailer не установлен — письма CRM не отправляются');
+}
+
+const SUPPORT = Object.freeze({
+  manager: 'https://t.me/manager_bookclub',
+  phone: '+375 33 620 56 52',
+});
+const PAY_BASE = 'https://pay.chitatel.app';
+
+let transport = null;
+
+const isConfigured = () => {
+  const c = config.crmMail || {};
+  return Boolean(nodemailer && c.host && c.user && c.pass);
+};
+
+function getTransport() {
+  if (transport) {return transport;}
+  if (!isConfigured()) {return null;}
+  const { host, port, user, pass } = config.crmMail;
+  transport = nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass } });
+  return transport;
+}
+
+/* ------------------------------------------------------------------ *
+ *                          ОТПИСКА (F3)                               *
+ * ------------------------------------------------------------------ */
+
+const unsubSecret = () => `${config.jwt.secret}:crm-unsubscribe`;
+const sign = (id) => crypto.createHmac('sha256', unsubSecret()).update(String(id)).digest('base64url').slice(0, 22);
+
+/** Токен отписки: <clientId>.<подпись>. Не истекает: ссылка из старого письма работает. */
+const unsubToken = (clientId) => `${clientId}.${sign(clientId)}`;
+const unsubUrl = (clientId) => `${PAY_BASE}/unsubscribe/${unsubToken(clientId)}`;
+
+function verifyUnsub(token) {
+  const m = /^([a-f0-9]{24})\.([A-Za-z0-9_-]{22})$/.exec(String(token || ''));
+  if (!m) {return null;}
+  const expected = Buffer.from(sign(m[1]));
+  const got = Buffer.from(m[2]);
+  if (expected.length !== got.length || !crypto.timingSafeEqual(expected, got)) {return null;}
+  return m[1];
+}
+
+/** Отписать от рассылок. Письма об оплатах продолжают приходить. */
+async function unsubscribe(token) {
+  const id = verifyUnsub(token);
+  if (!id) {return { ok: false };}
+  const client = await CrmClient.findById(id);
+  if (!client) {return { ok: false };}
+  if (!client.marketingOptOut) {
+    client.marketingOptOut = new Date();
+    await client.save();
+  }
+  return { ok: true };
+}
+
+/* ------------------------------------------------------------------ *
+ *                             ОТПРАВКА                                *
+ * ------------------------------------------------------------------ */
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/** Текст → простой HTML: абзацы, ссылки кликабельны. */
+function textToHtml(text) {
+  const linkify = (line) => esc(line).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}">${u}</a>`);
+  const paras = String(text).split(/\n{2,}/).map((p) => `<p style="margin:0 0 14px">${p.split('\n').map(linkify).join('<br>')}</p>`);
+  return `<!DOCTYPE html><html lang="ru"><body style="margin:0;padding:24px;background:#F7F5F2;font:15px/1.5 -apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1C1F26"><div style="max-width:560px;margin:0 auto;background:#fff;border-radius:12px;padding:24px">${paras.join('')}</div></body></html>`;
+}
+
+/**
+ * Отправить письмо и записать в CrmSend.
+ * → { status: 'sent' | 'skipped' | 'failed' | 'optout', sendId }
+ */
+async function send({ to, subject, text, clientId, orderId = null, autoKey, marketing = false }) {
+  if (marketing) {
+    const c = await CrmClient.findById(clientId).select('marketingOptOut').lean();
+    if (c && c.marketingOptOut) {return { status: 'optout', sendId: null };}
+  }
+  const body = marketing ? `${text}\n\nОтписаться от рассылок: ${unsubUrl(clientId)}` : text;
+  const rec = await CrmSend.create({ clientId, orderId, autoKey, channel: 'email', to, subject, status: 'queued' });
+  const t = getTransport();
+  if (!t) {
+    await CrmSend.updateOne({ _id: rec._id }, { $set: { status: 'skipped', error: 'Почтовый сервис не подключён' } });
+    return { status: 'skipped', sendId: rec._id };
+  }
+  const headers = {};
+  if (marketing) {
+    headers['List-Unsubscribe'] = `<${unsubUrl(clientId)}>`;
+    headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+  }
+  try {
+    const info = await t.sendMail({
+      from: config.crmMail.from,
+      replyTo: config.crmMail.replyTo || undefined,
+      to,
+      subject,
+      text: body,
+      html: textToHtml(body),
+      headers,
+    });
+    await CrmSend.updateOne({ _id: rec._id }, { $set: { status: 'sent', extId: info && info.messageId ? String(info.messageId) : null } });
+    return { status: 'sent', sendId: rec._id };
+  } catch (err) {
+    logger.error('CRM: письмо не отправлено', { message: err.message, code: err.code });
+    await CrmSend.updateOne({ _id: rec._id }, { $set: { status: 'failed', error: String(err.message).slice(0, 300) } });
+    return { status: 'failed', sendId: rec._id };
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ *                        ПИСЬМО ПОСЛЕ ОПЛАТЫ (F2)                     *
+ * ------------------------------------------------------------------ */
+
+const APP_LINE = 'Разбор также доступен в приложении ЧИТАТЕЛЬ, войдите под этой почтой.';
+
+/** Ссылки на Telegram-каналы, которые открывает продукт: [{ title, url }]. */
+async function channelLinks(product) {
+  const g = product.grant || {};
+  let slugs = [];
+  if (g.type === 'book') {slugs = g.bookSlugs || [];}
+  if (g.type === 'pack' && g.packageSlug) {
+    const pkg = await Package.findOne({ packageSlug: g.packageSlug }).select('bookSlugs').lean();
+    slugs = (pkg && pkg.bookSlugs) || [];
+  }
+  const own = product.tgLink ? [{ title: product.name, url: product.tgLink }] : [];
+  if (!slugs.length || (g.type === 'book' && slugs.length === 1 && own.length)) {return own;}
+  // Пакет, факультатив или несколько разборов: каналы — у продуктов-разборов.
+  const [books, products] = await Promise.all([
+    Book.find({ bookSlug: { $in: slugs } }).select('bookSlug title').lean(),
+    CrmProduct.find({ 'grant.type': 'book', 'grant.bookSlugs': { $in: slugs }, tgLink: { $ne: null } }).select('grant.bookSlugs tgLink').lean(),
+  ]);
+  const titleOf = new Map(books.map((b) => [b.bookSlug, b.title]));
+  const out = [];
+  slugs.forEach((s) => {
+    const p = products.find((x) => (x.grant.bookSlugs || []).length === 1 && x.grant.bookSlugs[0] === s);
+    if (p && p.tgLink) {out.push({ title: titleOf.get(s) || s, url: p.tgLink });}
+  });
+  return out.length ? out : own;
+}
+
+/** Собрать письмо после оплаты. recipient — кто получает доступ (подарок — получательница). */
+async function buildPaidLetter({ order, product, recipient, buyer }) {
+  const g = (product.grant || {}).type;
+  const links = await channelLinks(product);
+  const lines = [];
+  const gift = Boolean(order.gift && order.gift.recipientClientId && buyer && String(buyer._id) !== String(recipient._id));
+  lines.push(recipient.name ? `Здравствуйте, ${recipient.name}!` : 'Здравствуйте!');
+  lines.push('');
+  if (gift) {
+    lines.push(`${buyer.name || 'Вам'} ${buyer.name ? 'дарит вам' : 'подарили'}: ${product.name}.`);
+  } else {
+    lines.push(`Спасибо за оплату! Заказ №${order.num}: ${product.name}.`);
+  }
+  if (product.letter) {lines.push('', product.letter.trim());}
+  if (links.length === 1) {
+    lines.push('', `Ссылка на Telegram-канал: ${links[0].url}`);
+  } else if (links.length > 1) {
+    lines.push('', 'Ссылки на Telegram-каналы:');
+    links.forEach((l) => lines.push(`${l.title}: ${l.url}`));
+  }
+  if (g === 'book' || g === 'pack') {lines.push('', APP_LINE);}
+  if (['month', 'months', 'year'].includes(g)) {lines.push('', 'Клуб также доступен в приложении ЧИТАТЕЛЬ, войдите под этой почтой.');}
+  if (['book', 'pack', 'month', 'months', 'year'].includes(g) && !recipient.appUserId) {
+    lines.push('Если вы ещё не зарегистрированы в приложении, зарегистрируйтесь с этой почтой, и всё появится само.');
+  }
+  if (g === 'deposit') {lines.push('', 'Сумма зачислена на ваш баланс. Оплачивать с него можно на страницах оплаты клуба и разборов.');}
+  lines.push('', `Если что-то не открывается, напишите менеджеру: ${SUPPORT.manager}`, '', 'Книжный клуб Анны Бусел');
+  const subject = gift ? `Вам подарок: ${product.name}` : `Доступ открыт: ${product.name}`;
+  return { subject, text: lines.join('\n') };
+}
+
+const LETTER_SOURCES = ['site', 'manual'];
+
+/**
+ * Письмо после оплаты по заказу. force — отправить ещё раз (кнопка в CRM).
+ * Заказы из сторов, админки и импорта писем не получают.
+ */
+async function notifyPaid(order, { force = false } = {}) {
+  if (!LETTER_SOURCES.includes(order.source) || order.purchaseId) {return { status: 'not_needed' };}
+  if (!force) {
+    const was = await CrmSend.findOne({ orderId: order._id, autoKey: 'paid', status: 'sent' }).select('_id').lean();
+    if (was) {return { status: 'already_sent' };}
+  }
+  const product = order.productId ? await CrmProduct.findById(order.productId).lean() : null;
+  if (!product) {return { status: 'no_product' };}
+  const buyer = await CrmClient.findById(order.clientId).lean();
+  const recipientId = (order.gift && order.gift.recipientClientId) || order.clientId;
+  const recipient = String(recipientId) === String(order.clientId) ? buyer : await CrmClient.findById(recipientId).lean();
+  if (!recipient || !recipient.primaryEmail) {return { status: 'no_email' };}
+  const letter = await buildPaidLetter({ order, product, recipient, buyer });
+  return send({ to: recipient.primaryEmail, ...letter, clientId: recipient._id, orderId: order._id, autoKey: 'paid' });
+}
+
+/** Ссылка на оплату счёта на почту клиентки (кнопка «Отправить на почту»). */
+async function sendInvoice(order, url) {
+  const client = await CrmClient.findById(order.clientId).lean();
+  if (!client || !client.primaryEmail) {return { status: 'no_email' };}
+  const product = order.productId ? await CrmProduct.findById(order.productId).select('name').lean() : null;
+  const total = Math.round(((order.price || 0) - (order.discount || 0)) * 100) / 100;
+  const text = [
+    client.name ? `Здравствуйте, ${client.name}!` : 'Здравствуйте!',
+    '',
+    `Ссылка на оплату заказа №${order.num}: ${product ? product.name : 'заказ'}, ${total} ${order.cur}.`,
+    '',
+    url,
+    '',
+    `Если возникнут вопросы, напишите менеджеру: ${SUPPORT.manager}`,
+    '',
+    'Книжный клуб Анны Бусел',
+  ].join('\n');
+  return send({ to: client.primaryEmail, subject: `Ссылка на оплату: заказ №${order.num}`, text, clientId: client._id, orderId: order._id, autoKey: 'invoice' });
+}
+
+/** Только для тестов. */
+function _resetForTests() {
+  transport = null;
+}
+
+module.exports = {
+  APP_LINE,
+  isConfigured,
+  unsubToken,
+  unsubUrl,
+  verifyUnsub,
+  unsubscribe,
+  textToHtml,
+  send,
+  channelLinks,
+  buildPaidLetter,
+  notifyPaid,
+  sendInvoice,
+  _resetForTests,
+};
