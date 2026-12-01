@@ -47,6 +47,7 @@ const adminAnalyticsRoutes = require('./routes/admin-analytics');
 const adminPaymentsRoutes = require('./routes/admin-payments');
 const adminHomeBannersRoutes = require('./routes/admin-home-banners');
 const crmRouter = require('./crm/routes');
+const payRouter = require('./crm/routes/pay');
 
 const app = express();
 
@@ -194,6 +195,12 @@ app.use('/api/admin/payments', adminPaymentsRoutes);
 // CRM команды (CRM-PLAN A1): свой вход и JWT со scope:'crm', см. crm/routes.
 app.use('/api/crm', crmRouter);
 
+// Страницы оплаты (CRM-PLAN E3): публичные API без входа, на POST — 10/мин.
+app.post('/api/pay/quote', reportLimiter);
+app.post('/api/pay/checkout', reportLimiter);
+app.post('/api/pay/o/:num', reportLimiter);
+app.use('/api/pay', payRouter);
+
 /* ------------------------------------------------------------------ *
  *              СТАТИКА: АДМИНКА И ЮРИДИЧЕСКИЕ СТРАНИЦЫ               *
  * ------------------------------------------------------------------ */
@@ -253,6 +260,61 @@ app.use(
     extensions: ['html'],
   })
 );
+
+// Страницы оплаты pay.chitatel.app (CRM-PLAN E3): nginx отдаёт домен целиком
+// сюда. HTML + pay.js + pay.css без инлайна, поэтому CSP строгий; встраивать
+// страницу можно только в CRM (превью на вкладке «Страницы оплаты»).
+const PAY_HOST = 'pay.chitatel.app';
+const payDir = path.join(__dirname, 'crm', 'pay');
+const payCsp = helmet({
+  contentSecurityPolicy: {
+    useDefaults: true,
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'"],
+      connectSrc: ["'self'"],
+      imgSrc: ["'self'", 'data:'],
+      objectSrc: ["'none'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'self'", 'https://crm.chitatel.app'],
+    },
+  },
+  frameguard: false,
+});
+app.use('/_pay', payCsp, express.static(payDir, { index: false, maxAge: '10m' }));
+app.get(/^\/(?:o\/\d+|[a-z0-9-]{1,80})\/?$/, (req, res, next) => {
+  if (req.hostname !== PAY_HOST && process.env.NODE_ENV === 'production') {return next();}
+  return payCsp(req, res, () => {
+    res.set('Cache-Control', 'no-store');
+    res.sendFile(path.join(payDir, 'index.html'));
+  });
+});
+// Отписка от рассылок (CRM-PLAN F3): ссылка в письме и One-Click (RFC 8058).
+const crmMail = require('./crm/services/crm-mail.service');
+const unsubPage = (ok) => `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Отписка</title><link rel="stylesheet" href="/_pay/pay.css"></head><body><main class="wrap"><div class="brand">ЧИТАТЕЛЬ · КНИЖНЫЙ КЛУБ АННЫ БУСЕЛ</div><div class="card"><h1>${ok ? 'Вы отписались от рассылок' : 'Ссылка не сработала'}</h1><p>${ok ? 'Больше не будем присылать новости и акции. Письма об оплатах и доступе будут приходить, как и раньше.' : 'Напишите менеджеру, и мы отпишем вас вручную: <a href="https://t.me/manager_bookclub">t.me/manager_bookclub</a>.'}</p></div></main></body></html>`;
+app.get('/unsubscribe/:token', payCsp, async (req, res, next) => {
+  try {
+    const r = await crmMail.unsubscribe(req.params.token);
+    res.set('Cache-Control', 'no-store');
+    return res.status(r.ok ? 200 : 404).type('html').send(unsubPage(r.ok));
+  } catch (err) {
+    return next(err);
+  }
+});
+app.post('/unsubscribe/:token', async (req, res, next) => {
+  try {
+    const r = await crmMail.unsubscribe(req.params.token);
+    return res.status(r.ok ? 200 : 404).end();
+  } catch (err) {
+    return next(err);
+  }
+});
+
+app.get('/', (req, res, next) => {
+  if (req.hostname !== PAY_HOST) {return next();}
+  return res.redirect(302, 'https://annabusel.org/books');
+});
 
 // Audio streaming (на корне, не под /api — это стриминг файлов, не JSON API)
 // Защита через signed URL — проверяется внутри роута.
