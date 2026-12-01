@@ -278,7 +278,23 @@ async function grantOrder(order, product, who) {
   if (Array.isArray(order.history)) {order.history.push({ at: now, who, text: `Доступ выдан. ${text}` });}
   await order.save();
   await logEvent(recipientId, order, who, `Заказ №${order.num}: доступ выдан. ${text}`, 'access');
+  sendPaidLetterLater(order);
   return { action: 'granted', granted };
+}
+
+/**
+ * Письмо после оплаты (F2) — после ответа, ошибки письма не ломают выдачу.
+ * Только когда почтовый сервис подключён; иначе письмо отправляют позже
+ * кнопкой в карточке заказа.
+ */
+function sendPaidLetterLater(order) {
+  if (process.env.NODE_ENV === 'test') {return;}
+  // eslint-disable-next-line global-require
+  const mail = require('./crm-mail.service');
+  if (!mail.isConfigured()) {return;}
+  setImmediate(() => {
+    mail.notifyPaid(order).catch((err) => logger.warn('CRM: письмо после оплаты не ушло', { message: err.message }));
+  });
 }
 
 /** Книги клубов этих месяцев (только для заведённых ClubMonth). */
