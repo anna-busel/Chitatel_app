@@ -132,6 +132,20 @@ const config = {
     pass: process.env.SMTP_PASS || '',
     from: process.env.MAIL_FROM || 'ЧИТАТЕЛЬ <support.chitatel@gmail.com>',
   },
+
+  // Почта CRM (CRM-PLAN F1–F3, 01.12.2026): письма клиенткам клуба от
+  // club@annabusel.org. Отдельно от smtp выше (там письма приложения).
+  // Любой сервис с SMTP (Amazon SES, Яндекс Postbox, Unisender Go, Mailtrap):
+  // меняется переменными, код не трогаем. Не задано — письма не уходят,
+  // отправка пишется в CrmSend со статусом 'skipped'.
+  crmMail: {
+    host: process.env.CRM_SMTP_HOST || '',
+    port: parseInt(process.env.CRM_SMTP_PORT, 10) || 465,
+    user: process.env.CRM_SMTP_USER || '',
+    pass: process.env.CRM_SMTP_PASS || '',
+    from: process.env.CRM_MAIL_FROM || 'Книжный клуб Анны Бусел <club@annabusel.org>',
+    replyTo: process.env.CRM_MAIL_REPLY_TO || '',
+  },
 };
 
 // В production секрет, не заданный или равный dev-дефолту, недопустим —

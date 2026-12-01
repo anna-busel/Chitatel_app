@@ -1,6 +1,7 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const { success } = require('../../utils/response');
+const { AppError } = require('../../middleware/error');
 const logger = require('../../config/logger');
 const CrmAudit = require('../models/CrmAudit');
 const { z } = require('zod');
@@ -12,6 +13,8 @@ const { can } = require('../services/permissions');
 const actions = require('../services/order-actions.service');
 const { idsParam } = require('../services/view.helpers');
 const { sendCsv } = require('../services/csv');
+const { payLinkFor } = require('../services/pay.service');
+const crmMail = require('../services/crm-mail.service');
 
 /**
  * Заказы CRM (CRM-PLAN D4, 16.11.2026):
@@ -38,6 +41,9 @@ const { sendCsv } = require('../services/csv');
  *   POST   /api/crm/orders/:id/fake { confirm: true }, /:id/restore ('orders')
  *   POST   /api/crm/orders/:id/refund { amount, mode: money|balance, reason } ('refund')
  *   POST   /api/crm/orders/:id/comments { text } (все роли)
+ *   POST   /api/crm/orders/:id/pay-link → { url } ('orders', E3): ссылка pay.chitatel.app/o/<num>?k=…
+ *   POST   /api/crm/orders/:id/pay-link/send → { url, mail } ('orders', F2): та же ссылка письмом
+ *   POST   /api/crm/orders/:id/paid-letter → { mail } ('orders', F2): письмо после оплаты ещё раз
  * Заказы App Store / Google Play и перенос из админки — только комментарии.
  * Каждый ответ действия — свежая карточка заказа.
  */
@@ -222,6 +228,59 @@ router.post('/', requireCrm('orders'), validate(createSchema), async (req, res, 
       after: { num: order.num, ...snap(order), body: req.body, access: access ? access.action : null },
     });
     return success(res, await actions.orderCard(order), 201);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/:id/pay-link', requireCrm('orders'), async (req, res, next) => {
+  try {
+    const order = await actions.loadOrder(req.params.id);
+    if (order.purchaseId || !['new', 'partial'].includes(order.status)) {
+      throw new AppError('VALIDATION_ERROR', 'Ссылка на оплату — только для неоплаченного заказа', 400);
+    }
+    const url = await payLinkFor(order);
+    setAudit(res, { action: 'order.pay_link', entity: 'CrmOrder', entityId: order._id, before: null, after: { num: order.num } });
+    return success(res, { url });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+const MAIL_TEXT = {
+  sent: 'Письмо отправлено',
+  skipped: 'Почтовый сервис ещё не подключён — письмо не ушло',
+  failed: 'Почтовый сервис не принял письмо, попробуйте позже',
+  no_email: 'У клиентки нет почты',
+  not_needed: 'По этому заказу письмо не отправляется (стор, админка или импорт)',
+  no_product: 'У заказа нет продукта',
+};
+const mailResult = (r) => ({ status: r.status, text: MAIL_TEXT[r.status] || r.status });
+
+router.post('/:id/pay-link/send', requireCrm('orders'), async (req, res, next) => {
+  try {
+    const order = await actions.loadOrder(req.params.id);
+    if (order.purchaseId || !['new', 'partial'].includes(order.status)) {
+      throw new AppError('VALIDATION_ERROR', 'Ссылка на оплату — только для неоплаченного заказа', 400);
+    }
+    const url = await payLinkFor(order);
+    const r = await crmMail.sendInvoice(order, url);
+    setAudit(res, { action: 'order.pay_link_mail', entity: 'CrmOrder', entityId: order._id, before: null, after: { num: order.num, mail: r.status } });
+    return success(res, { url, mail: mailResult(r) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/:id/paid-letter', requireCrm('orders'), async (req, res, next) => {
+  try {
+    const order = await actions.loadOrder(req.params.id);
+    if (!['paid', 'free'].includes(order.status) && !(order.granted && order.granted.at)) {
+      throw new AppError('VALIDATION_ERROR', 'Письмо после оплаты — только по оплаченному заказу', 400);
+    }
+    const r = await crmMail.notifyPaid(order, { force: true });
+    setAudit(res, { action: 'order.paid_letter', entity: 'CrmOrder', entityId: order._id, before: null, after: { num: order.num, mail: r.status } });
+    return success(res, { mail: mailResult(r) });
   } catch (err) {
     return next(err);
   }
