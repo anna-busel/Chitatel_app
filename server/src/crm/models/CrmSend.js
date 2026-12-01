@@ -10,6 +10,11 @@ const { ObjectId } = mongoose.Schema.Types;
 const crmSendSchema = new mongoose.Schema({
   campaignId: { type: ObjectId, ref: 'CrmCampaign', default: null },
   autoKey: { type: String, default: null },
+  // Письмо по заказу (F2): после оплаты, ссылка на оплату.
+  orderId: { type: ObjectId, ref: 'CrmOrder', default: null },
+  to: { type: String, default: null },
+  subject: { type: String, default: null },
+  error: { type: String, default: null },
   clientId: { type: ObjectId, ref: 'CrmClient', required: true },
   channel: { type: String, enum: ['email', 'bot'], required: true },
   extId: { type: String, default: null },
@@ -22,6 +27,7 @@ const crmSendSchema = new mongoose.Schema({
 crmSendSchema.index({ campaignId: 1, status: 1 });
 crmSendSchema.index({ autoKey: 1, clientId: 1 });
 crmSendSchema.index({ clientId: 1, at: -1 });
+crmSendSchema.index({ orderId: 1 }, { sparse: true });
 crmSendSchema.index({ extId: 1 }, { sparse: true });
 
 module.exports = mongoose.model('CrmSend', crmSendSchema);

@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Оплата · Книжный клуб Анны Бусел</title>
+<link rel="stylesheet" href="/_pay/pay.css">
+</head>
+<body>
+<main class="wrap">
+  <div class="brand">ЧИТАТЕЛЬ · КНИЖНЫЙ КЛУБ АННЫ БУСЕЛ</div>
+  <div id="loading" class="muted">Загрузка…</div>
+  <div id="fatal" class="card hidden" role="alert"></div>
+
+  <form id="form" class="card hidden" novalidate>
+    <h1 id="name"></h1>
+    <p id="grant" class="muted small"></p>
+    <ul id="desc" class="desc"></ul>
+
+    <div id="topupBox" class="field hidden">
+      <label for="amount">Сумма пополнения, BYN</label>
+      <input id="amount" inputmode="decimal" autocomplete="off" placeholder="например, 300">
+    </div>
+
+    <div id="promoBox" class="row">
+      <input id="promo" aria-label="Промокод" placeholder="Промокод" autocomplete="off">
+      <button id="applyPromo" type="button" class="btn">Применить</button>
+    </div>
+    <p id="promoMsg" class="small hidden"></p>
+
+    <div class="sum">
+      <span class="muted">Цена</span><span id="price"></span>
+      <span class="muted discRow hidden">Скидка</span><span id="disc" class="discRow hidden"></span>
+      <span class="total">К оплате</span><span id="total" class="total"></span>
+    </div>
+
+    <div class="field">
+      <label for="email">Ваша почта</label>
+      <input id="email" type="email" autocomplete="email" placeholder="та же, что в приложении ЧИТАТЕЛЬ" required>
+      <span id="emailHint" class="small muted">Доступ откроется в приложении под этой почтой. Если вы ещё не зарегистрированы, зарегистрируйтесь с ней, и всё появится само.</span>
+    </div>
+    <div class="field">
+      <label for="cname">Имя <span class="muted">(необязательно)</span></label>
+      <input id="cname" autocomplete="name">
+    </div>
+
+    <div id="giftBox">
+      <label class="check"><input id="gift" type="checkbox"><span>Это подарок</span></label>
+      <div id="giftFields" class="field hidden">
+        <label for="giftEmail">Почта получательницы</label>
+        <input id="giftEmail" type="email" autocomplete="off">
+        <span class="small muted">Доступ получит она, под этой почтой.</span>
+      </div>
+    </div>
+
+    <label class="check"><input id="consent" type="checkbox"><span>Согласна получать письма о клубе, новых разборах и акциях. Отписаться можно в любой момент.</span></label>
+
+    <div id="methodsBox" class="field">
+      <span class="lbl">Способ оплаты</span>
+      <div id="methods" class="methods"></div>
+    </div>
+    <div id="noMethods" class="notice hidden">
+      <p>Оплата на этой странице откроется в ближайшие дни. Чтобы оплатить сейчас, напишите менеджеру, поможем.</p>
+      <a id="managerBtn" class="btn" target="_blank" rel="noopener">Написать менеджеру</a>
+    </div>
+
+    <p id="err" class="err hidden" role="alert"></p>
+    <button id="pay" type="submit" class="btn-p">Оплатить</button>
+    <p class="small muted">Нажимая «Оплатить», вы принимаете условия <a id="offer" target="_blank" rel="noopener">договора оферты</a> и <a id="privacy" target="_blank" rel="noopener">политики конфиденциальности</a>.</p>
+  </form>
+
+  <div id="done" class="card hidden" role="status"></div>
+
+  <footer class="small muted">
+    <p id="seller"></p>
+    <p id="contacts"></p>
+  </footer>
+</main>
+<script src="/_pay/pay.js"></script>
+</body>
+</html>

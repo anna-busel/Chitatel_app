@@ -47,6 +47,8 @@ const crmProductSchema = new mongoose.Schema(
     tier2: { type: Boolean, default: false },
     // Разбор прошедшего месяца.
     sellSeparately: { type: Boolean, default: false },
+    // Что уточнить или завести (подсказка в списке, E1). Пусто — всё готово.
+    ask: { type: String, default: '' },
     // Сопоставление покупок стора.
     appleProductId: { type: String, default: null },
     googleProductId: { type: String, default: null },

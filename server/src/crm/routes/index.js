@@ -9,6 +9,8 @@ const ordersRoutes = require('./orders');
 const todayRoutes = require('./today');
 const searchRoutes = require('./search');
 const notificationsRoutes = require('./notifications');
+const productsRoutes = require('./products');
+const promosRoutes = require('./promos');
 
 /**
  * Корневой роутер CRM, монтируется в app.js: app.use('/api/crm', crmRouter).
@@ -47,5 +49,9 @@ router.use('/orders', ordersRoutes);
 router.use('/today', todayRoutes);
 router.use('/search', searchRoutes);
 router.use('/notifications', notificationsRoutes);
+// Продукты (E1).
+router.use('/products', productsRoutes);
+// Промокоды и акции (E2).
+router.use('/promos', promosRoutes);
 
 module.exports = router;

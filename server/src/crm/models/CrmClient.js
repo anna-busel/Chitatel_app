@@ -52,6 +52,8 @@ const crmClientSchema = new mongoose.Schema(
     // {[tgChatId]: 'in'|'out'} — ручное включение/исключение из канала.
     channelOverrides: { type: Map, of: { type: String, enum: ['in', 'out'] }, default: {} },
     marketingOptOut: { type: Date, default: null },
+    // Галочка «согласна получать письма» на странице оплаты (E3, L9).
+    marketingOptIn: { type: Date, default: null },
     since: { type: Date, default: Date.now },
     firstPaidAt: { type: Date, default: null },
     lastPaidAt: { type: Date, default: null },

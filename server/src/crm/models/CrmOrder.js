@@ -73,6 +73,8 @@ const crmOrderSchema = new mongoose.Schema(
       recipientClientId: { type: ObjectId, ref: 'CrmClient', default: null },
     },
     note: { type: String, default: null },
+    // Ключ ссылки на оплату pay.chitatel.app/o/<num>?k=… (E3): без него счёт не открыть.
+    payToken: { type: String, default: null },
     tags: { type: [String], default: [] },
     payments: { type: [paymentSchema], default: [] },
     refund: {
