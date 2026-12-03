@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_theme.dart';
 import 'core/router/app_router.dart';
+import 'shared/widgets/fit_or_scroll.dart';
 import 'core/services/push_service.dart';
 import 'features/auth/providers/auth_provider.dart';
 import 'features/player/services/audio_service.dart';
@@ -131,6 +132,19 @@ class _ChitatelAppState extends ConsumerState<ChitatelApp>
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       routerConfig: router,
+      // Крупный шрифт iOS/Android поддерживаем, но не больше самого крупного
+      // обычного размера iOS (×1,35, «Увеличенный текст» на последнем делении
+      // без сверхкрупных режимов). Сверхкрупные режимы (до ×3) ломают вёрстку;
+      // при обычном шрифте (×1,0) ничего не меняется. 03.12.2026.
+      builder: (context, child) {
+        final mq = MediaQuery.of(context);
+        return MediaQuery(
+          data: mq.copyWith(
+            textScaler: mq.textScaler.clamp(maxScaleFactor: AppTextScale.max),
+          ),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
     );
   }
 }

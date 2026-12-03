@@ -20,6 +20,7 @@ import '../widgets/club_meeting_card.dart';
 import '../widgets/club_members_sheet.dart';
 import '../widgets/chat_tab.dart';
 import '../widgets/club_switcher_sheet.dart';
+import '../../../shared/widgets/fit_or_scroll.dart';
 
 /// Главный экран клуба месяца. Источник: MASTER.md секция 4.21.
 ///
@@ -287,51 +288,59 @@ class _ClubScreenState extends ConsumerState<ClubScreen>
         access.kind == ClubAccessKind.active &&
         access.tier == 'basic';
 
+    // Крупный шрифт (03.12.2026): шапка клуба с ним занимает пол-экрана, и
+    // при открытой клавиатуре чату остаётся одна строка. Пока клавиатура
+    // открыта, шапку (всё, что выше вкладок) убираем. Обычный шрифт — как было.
+    final compactHeader = MediaQuery.viewInsetsOf(context).bottom > 0 &&
+        AppTextScale.isLarge(context);
+
     return Column(
       children: [
-        _ClubHeaderSwitcher(
-          monthLabel: clubMonthLabel(club.month),
-          title: club.title,
-          onTap: _openSwitcher,
-        ),
-        // E2: «N участниц» + аватары. Грузится отдельно и не блокирует клуб;
-        // ошибка или пусто — строки просто нет.
-        ClubMembersRow(clubMonthId: club.id),
-
-        if (meetings != null && (!isIos || tier2SoldInStore))
-          ClubMeetingCard(meetings: meetings),
-
-        if (showTier2Offer)
-          _SeasonClubBanner(
-            text: 'Живые встречи с Анной в Zoom — подписка «Месяц + встречи»',
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const PaywallScreen()),
-              );
-            },
+        if (!compactHeader) ...[
+          _ClubHeaderSwitcher(
+            monthLabel: clubMonthLabel(club.month),
+            title: club.title,
+            onTap: _openSwitcher,
           ),
+          // E2: «N участниц» + аватары. Грузится отдельно и не блокирует клуб;
+          // ошибка или пусто — строки просто нет.
+          ClubMembersRow(clubMonthId: club.id),
 
-        if (showSeasonBanner)
-          _SeasonClubBanner(
-            text: seasonText,
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const PaywallScreen()),
-              );
-            },
-          ),
+          if (meetings != null && (!isIos || tier2SoldInStore))
+            ClubMeetingCard(meetings: meetings),
 
-        // M1: сюда попали после 403 на текущий клуб — объясняем, что это архив,
-        // называем новый клуб и ведём к нему (= ручной выбор текущего → пейвол
-        // с шапкой, как из переключателя).
-        if (isExpiredFallback)
-          _ExpiredArchiveBanner(
-            archiveMonth: club.month,
-            current: _currentSummary(),
-            onTap: _selectCurrentManually,
-          )
-        else if (access.kind == ClubAccessKind.archive)
-          _ArchiveBanner(archiveUntil: club.archiveUntilDate),
+          if (showTier2Offer)
+            _SeasonClubBanner(
+              text: 'Живые встречи с Анной в Zoom — подписка «Месяц + встречи»',
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const PaywallScreen()),
+                );
+              },
+            ),
+
+          if (showSeasonBanner)
+            _SeasonClubBanner(
+              text: seasonText,
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const PaywallScreen()),
+                );
+              },
+            ),
+
+          // M1: сюда попали после 403 на текущий клуб — объясняем, что это архив,
+          // называем новый клуб и ведём к нему (= ручной выбор текущего → пейвол
+          // с шапкой, как из переключателя).
+          if (isExpiredFallback)
+            _ExpiredArchiveBanner(
+              archiveMonth: club.month,
+              current: _currentSummary(),
+              onTap: _selectCurrentManually,
+            )
+          else if (access.kind == ClubAccessKind.archive)
+            _ArchiveBanner(archiveUntil: club.archiveUntilDate),
+        ],
 
         Container(
           color: AppColors.background,

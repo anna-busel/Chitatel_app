@@ -9,6 +9,7 @@ import '../../../core/theme/app_typography.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../onboarding/providers/onboarding_provider.dart';
 import '../post_login_navigation.dart';
+import '../../../shared/widgets/fit_or_scroll.dart';
 
 /// Разрешение на push (MASTER 4.8) — шаг онбординга после согласия на ИИ.
 ///
@@ -74,7 +75,7 @@ class _PushPermissionScreenState extends ConsumerState<PushPermissionScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: Padding(
+        child: FitOrScroll(
           padding: const EdgeInsets.all(AppSpacing.authScreenPadding),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

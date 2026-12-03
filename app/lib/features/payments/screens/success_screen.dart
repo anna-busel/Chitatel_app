@@ -6,6 +6,7 @@ import '../../../core/theme/app_typography.dart';
 import '../../../core/constants/app_spacing.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../club/providers/club_provider.dart';
+import '../../../shared/widgets/fit_or_scroll.dart';
 
 class SuccessScreen extends ConsumerWidget {
   const SuccessScreen({super.key});
@@ -25,7 +26,7 @@ class SuccessScreen extends ConsumerWidget {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: Padding(
+        child: FitOrScroll(
           padding: const EdgeInsets.all(AppSpacing.screenPadding),
           child: Column(
             children: [

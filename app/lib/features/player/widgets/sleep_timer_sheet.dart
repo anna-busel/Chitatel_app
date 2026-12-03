@@ -4,6 +4,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/constants/app_spacing.dart';
 import '../providers/player_provider.dart';
+import '../../../shared/widgets/fit_or_scroll.dart';
 
 /// Шторка таймера сна (MASTER 4.19).
 ///
@@ -30,37 +31,50 @@ class SleepTimerSheet extends ConsumerWidget {
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _DragHandle(),
-            const SizedBox(height: 16),
-            const Text(
-              'Таймер сна',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
+        // Крупный шрифт: если окно не помещается — прокрутка.
+        child: SheetScroll(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _DragHandle(),
+              const SizedBox(height: 16),
+              const Text(
+                'Таймер сна',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
               ),
-            ),
-            const SizedBox(height: 20),
-
-            // Если таймер активен — счётчик + «Отменить»
-            remainingAsync.when(
-              data: (remaining) {
-                final isActive =
-                    remaining != null || handler.sleepUntilEndOfPart;
-                if (isActive) {
-                  return _ActiveTimerCard(
-                    remaining: remaining,
-                    isEndOfPart: handler.sleepUntilEndOfPart,
-                    onCancel: () {
-                      handler.cancelSleepTimer();
+              const SizedBox(height: 20),
+  
+              // Если таймер активен — счётчик + «Отменить»
+              remainingAsync.when(
+                data: (remaining) {
+                  final isActive =
+                      remaining != null || handler.sleepUntilEndOfPart;
+                  if (isActive) {
+                    return _ActiveTimerCard(
+                      remaining: remaining,
+                      isEndOfPart: handler.sleepUntilEndOfPart,
+                      onCancel: () {
+                        handler.cancelSleepTimer();
+                        Navigator.of(context).pop();
+                      },
+                    );
+                  }
+                  return _TimerOptions(
+                    onMinutesSelected: (m) {
+                      handler.setSleepTimer(Duration(minutes: m));
+                      Navigator.of(context).pop();
+                    },
+                    onEndOfPartSelected: () {
+                      handler.setSleepUntilEndOfPart();
                       Navigator.of(context).pop();
                     },
                   );
-                }
-                return _TimerOptions(
+                },
+                loading: () => _TimerOptions(
                   onMinutesSelected: (m) {
                     handler.setSleepTimer(Duration(minutes: m));
                     Navigator.of(context).pop();
@@ -69,30 +83,20 @@ class SleepTimerSheet extends ConsumerWidget {
                     handler.setSleepUntilEndOfPart();
                     Navigator.of(context).pop();
                   },
-                );
-              },
-              loading: () => _TimerOptions(
-                onMinutesSelected: (m) {
-                  handler.setSleepTimer(Duration(minutes: m));
-                  Navigator.of(context).pop();
-                },
-                onEndOfPartSelected: () {
-                  handler.setSleepUntilEndOfPart();
-                  Navigator.of(context).pop();
-                },
+                ),
+                error: (_, __) => _TimerOptions(
+                  onMinutesSelected: (m) {
+                    handler.setSleepTimer(Duration(minutes: m));
+                    Navigator.of(context).pop();
+                  },
+                  onEndOfPartSelected: () {
+                    handler.setSleepUntilEndOfPart();
+                    Navigator.of(context).pop();
+                  },
+                ),
               ),
-              error: (_, __) => _TimerOptions(
-                onMinutesSelected: (m) {
-                  handler.setSleepTimer(Duration(minutes: m));
-                  Navigator.of(context).pop();
-                },
-                onEndOfPartSelected: () {
-                  handler.setSleepUntilEndOfPart();
-                  Navigator.of(context).pop();
-                },
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

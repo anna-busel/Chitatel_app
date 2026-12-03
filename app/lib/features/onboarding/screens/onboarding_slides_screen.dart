@@ -7,6 +7,7 @@ import '../../../core/router/routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../shared/widgets/app_button.dart';
+import '../../../shared/widgets/fit_or_scroll.dart';
 
 /// Онбординг, интро-слайды (MASTER 4.1) — самый первый запуск, ДО экрана входа.
 ///
@@ -105,7 +106,9 @@ class _OnboardingSlidesScreenState
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppSpacing.authScreenPadding,
                     ),
-                    child: Column(
+                    // Крупный шрифт: если слайд не помещается — прокрутка.
+                    child: FitOrScroll(
+                      child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Container(
@@ -136,6 +139,7 @@ class _OnboardingSlidesScreenState
                           ),
                         ),
                       ],
+                    ),
                     ),
                   );
                 },

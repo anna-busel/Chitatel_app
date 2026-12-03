@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/constants/app_spacing.dart';
 import '../providers/player_provider.dart';
+import '../../../shared/widgets/fit_or_scroll.dart';
 
 /// Шторка выбора скорости воспроизведения (MASTER 4.18).
 ///
@@ -24,41 +25,44 @@ class SpeedSheet extends ConsumerWidget {
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _DragHandle(),
-            const SizedBox(height: 16),
-            const Text(
-              'Скорость',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
+        // Крупный шрифт: если окно не помещается — прокрутка.
+        child: SheetScroll(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _DragHandle(),
+              const SizedBox(height: 16),
+              const Text(
+                'Скорость',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
               ),
-            ),
-            const SizedBox(height: 20),
-            // 5 кнопок скорости в строку
-            Row(
-              children: [
-                for (final speed in kPlayerSpeeds) ...[
-                  Expanded(
-                    child: _SpeedButton(
-                      speed: speed,
-                      isSelected: currentSpeed == speed,
-                      onTap: () async {
-                        await ref
-                            .read(playerSpeedProvider.notifier)
-                            .setSpeed(speed);
-                        if (context.mounted) Navigator.of(context).pop();
-                      },
+              const SizedBox(height: 20),
+              // 5 кнопок скорости в строку
+              Row(
+                children: [
+                  for (final speed in kPlayerSpeeds) ...[
+                    Expanded(
+                      child: _SpeedButton(
+                        speed: speed,
+                        isSelected: currentSpeed == speed,
+                        onTap: () async {
+                          await ref
+                              .read(playerSpeedProvider.notifier)
+                              .setSpeed(speed);
+                          if (context.mounted) Navigator.of(context).pop();
+                        },
+                      ),
                     ),
-                  ),
-                  if (speed != kPlayerSpeeds.last) const SizedBox(width: 8),
+                    if (speed != kPlayerSpeeds.last) const SizedBox(width: 8),
+                  ],
                 ],
-              ],
-            ),
-          ],
+              ),
+            ],
+          ),
         ),
       ),
     );

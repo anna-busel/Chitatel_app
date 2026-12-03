@@ -7,6 +7,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../diary/providers/ai_consent_provider.dart';
+import '../../../shared/widgets/fit_or_scroll.dart';
 
 /// Согласие на ИИ (MASTER 4.7) — шаг онбординга после опроса.
 ///
@@ -51,7 +52,7 @@ class _AiConsentScreenState extends ConsumerState<AiConsentScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: Padding(
+        child: FitOrScroll(
           padding: const EdgeInsets.all(AppSpacing.authScreenPadding),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
