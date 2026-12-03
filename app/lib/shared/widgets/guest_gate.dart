@@ -69,7 +69,9 @@ class _GuestPrompt extends StatelessWidget {
     return Container(
       color: AppColors.background,
       child: Center(
-        child: Padding(
+        // Крупный шрифт: если не помещается — прокрутка.
+        child: SingleChildScrollView(
+          physics: const ClampingScrollPhysics(),
           padding: const EdgeInsets.all(AppSpacing.screenPadding),
           child: Column(
             mainAxisSize: MainAxisSize.min,
