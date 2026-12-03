@@ -10,6 +10,7 @@ import '../../../core/constants/app_spacing.dart';
 import '../../../core/router/routes.dart';
 import '../post_login_navigation.dart';
 import '../providers/auth_provider.dart';
+import '../../../shared/widgets/fit_or_scroll.dart';
 
 /// Экран входа (MASTER 4.2).
 ///
@@ -98,7 +99,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: Padding(
+        child: FitOrScroll(
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.authScreenPadding,
           ),
