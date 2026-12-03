@@ -9,6 +9,7 @@ import '../../../shared/widgets/app_button.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../payments/providers/product_purchase_provider.dart';
 import '../../payments/providers/store_prices_provider.dart';
+import '../../../shared/widgets/fit_or_scroll.dart';
 
 /// Шторка покупки в плеере — поднимается, когда закончился 5-мин отрывок-превью
 /// (или юзер упёрся в платную часть). «Купить» запускает StoreKit-покупку прямо
@@ -84,82 +85,85 @@ class PaywallSheet extends ConsumerWidget {
           borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
         ),
         padding: const EdgeInsets.fromLTRB(20, 10, 20, 22),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 38,
-              height: 4,
-              decoration: BoxDecoration(
-                color: AppColors.beigeDeep,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                color: AppColors.terracotta.withOpacity(0.10),
-                borderRadius: BorderRadius.circular(23),
-              ),
-              child: const Icon(
-                Icons.lock_outline,
-                color: AppColors.terracotta,
-                size: 22,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Это был бесплатный отрывок',
-              style: AppTypography.serifSectionTitle
-                  .copyWith(color: AppColors.textPrimary),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Дальше — полный разбор «${book.title}»',
-              style: AppTypography.caption.copyWith(
-                color: AppColors.textSecondary,
-              ),
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 18),
-            AppButton(
-              text: buyText,
-              onPressed: (productId == null || isBuying)
-                  ? null
-                  : () {
-                      if (ref.read(authProvider).status !=
-                          AuthStatus.authenticated) {
-                        context.push(Routes.login);
-                        return;
-                      }
-                      ref.read(productPurchaseProvider.notifier).buy(productId);
-                    },
-              isLoading: isBuying,
-            ),
-            if (pkg != null && onOpenPackage != null) ...[
-              const SizedBox(height: 10),
-              AppButton(
-                text: 'Взять весь пакет',
-                onPressed: onOpenPackage,
-                variant: AppButtonVariant.outline,
-              ),
-            ],
-            const SizedBox(height: 4),
-            TextButton(
-              onPressed: onLater,
-              child: Text(
-                'Позже',
-                style: AppTypography.button.copyWith(
-                  color: AppColors.textSecondary,
+        // Крупный шрифт: если окно не помещается — прокрутка.
+        child: SheetScroll(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.beigeDeep,
+                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
-            ),
-          ],
+              const SizedBox(height: 16),
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: AppColors.terracotta.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(23),
+                ),
+                child: const Icon(
+                  Icons.lock_outline,
+                  color: AppColors.terracotta,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Это был бесплатный отрывок',
+                style: AppTypography.serifSectionTitle
+                    .copyWith(color: AppColors.textPrimary),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Дальше — полный разбор «${book.title}»',
+                style: AppTypography.caption.copyWith(
+                  color: AppColors.textSecondary,
+                ),
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 18),
+              AppButton(
+                text: buyText,
+                onPressed: (productId == null || isBuying)
+                    ? null
+                    : () {
+                        if (ref.read(authProvider).status !=
+                            AuthStatus.authenticated) {
+                          context.push(Routes.login);
+                          return;
+                        }
+                        ref.read(productPurchaseProvider.notifier).buy(productId);
+                      },
+                isLoading: isBuying,
+              ),
+              if (pkg != null && onOpenPackage != null) ...[
+                const SizedBox(height: 10),
+                AppButton(
+                  text: 'Взять весь пакет',
+                  onPressed: onOpenPackage,
+                  variant: AppButtonVariant.outline,
+                ),
+              ],
+              const SizedBox(height: 4),
+              TextButton(
+                onPressed: onLater,
+                child: Text(
+                  'Позже',
+                  style: AppTypography.button.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
