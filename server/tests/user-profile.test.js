@@ -10,8 +10,10 @@ jest.mock('../src/models/Friendship', () => {
   M.findOne = jest.fn();
   M.countDocuments = jest.fn();
   M.deleteOne = jest.fn();
+  M.find = jest.fn();
   return M;
 });
+jest.mock('../src/models/Book', () => ({ find: jest.fn() }));
 jest.mock('../src/models/Quote', () => ({
   find: jest.fn(),
   findOneAndUpdate: jest.fn(),
@@ -30,6 +32,7 @@ const express = require('express');
 const User = require('../src/models/User');
 const Friendship = require('../src/models/Friendship');
 const Quote = require('../src/models/Quote');
+const Book = require('../src/models/Book');
 const usersRoutes = require('../src/routes/users');
 const quotesRoutes = require('../src/routes/quotes');
 const { errorHandler } = require('../src/middleware/error');
@@ -71,6 +74,9 @@ beforeEach(() => {
   Quote.find.mockImplementation(() => chain([
     { _id: 'q1', text: 'Все счастливые семьи…', author: 'Толстой', bookTitle: 'Анна Каренина', bookId: null, createdAt: new Date('2026-11-01') },
   ]));
+  Friendship.find.mockImplementation(() => chain([]));
+  User.find.mockImplementation(() => chain([]));
+  Book.find.mockImplementation(() => chain([]));
 });
 
 async function call(method, path, me, body) {
@@ -134,4 +140,69 @@ test('PATCH цитаты: только своя, isPublic обязателен',
   Quote.findOneAndUpdate.mockImplementation(() => chain(null));
   expect((await call('PATCH', '/api/quotes/64a0000000000000000000aa', B, { isPublic: true })).status).toBe(404);
   expect((await call('PATCH', '/api/quotes/64a0000000000000000000aa', A, {})).status).toBe(400);
+});
+
+test('05.12: friendsPreview — с фото первыми, до 3, без заблокированных, служебных и удалённых', async () => {
+  const ids = ['64a0000000000000000000c1', '64a0000000000000000000c2', '64a0000000000000000000c3',
+    '64a0000000000000000000c4', '64a0000000000000000000c5', '64a0000000000000000000c6'];
+  Friendship.find.mockImplementation(() => chain(ids.map((id, i) => (
+    i % 2 ? { requesterId: B, addresseeId: id } : { requesterId: id, addresseeId: B }))));
+  users[A].blockedUsers = [ids[3]];
+  User.find.mockImplementation(() => chain([
+    { _id: ids[0], name: 'Без фото 1' },
+    { _id: ids[1], name: 'Служебная', avatarUrl: 'https://x/s.jpg', staffOnly: true },
+    { _id: ids[2], name: 'С фото', avatarUrl: 'https://x/p.jpg' },
+    { _id: ids[3], name: 'Заблокирована мной', avatarUrl: 'https://x/b.jpg' },
+    { _id: ids[4], name: 'Без фото 2' },
+    { _id: ids[5], name: 'Блокирует меня', avatarUrl: 'https://x/m.jpg', blockedUsers: [A] },
+  ]));
+  const p = (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
+  expect(p.friendsPreview.map((f) => f.name)).toEqual(['С фото', 'Без фото 1', 'Без фото 2']);
+  expect(p.friendsPreview[0]).toEqual({ id: ids[2], name: 'С фото', avatarUrl: 'https://x/p.jpg' });
+});
+
+test('05.12: без друзей превью не запрашивается', async () => {
+  Friendship.countDocuments.mockResolvedValue(0);
+  const p = (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
+  expect(p.friendsPreview).toEqual([]);
+  expect(Friendship.find).not.toHaveBeenCalled();
+});
+
+test('05.12: joinedAt и clubSince (первый месяц клуба), у автора клуба clubSince нет', async () => {
+  users[B].createdAt = new Date('2026-10-03T10:00:00Z');
+  users[B].clubMonthsEntitled = ['2026-11', '2026-7', '2026-12', 'мусор'];
+  let p = (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
+  expect(p.joinedAt).toBe('2026-10-03T10:00:00.000Z');
+  expect(p.clubSince).toBe('2026-07');
+  users[B].clubMonthsEntitled = [];
+  p = (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
+  expect(p.clubSince).toBeNull();
+  users[B].clubMonthsEntitled = ['2026-7'];
+  users[B].role = 'admin';
+  p = (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
+  expect(p.clubSince).toBeNull();
+});
+
+test('05.12: обложка у цитаты из каталога, у остальных null', async () => {
+  const bookId = '64a0000000000000000000b1';
+  Quote.find.mockImplementation(() => chain([
+    { _id: 'q1', text: 'Из разбора', bookId, createdAt: new Date() },
+    { _id: 'q2', text: 'Своя книга', bookId: null, createdAt: new Date() },
+  ]));
+  Book.find.mockImplementation(() => chain([
+    { _id: bookId, coverImageUrl: 'asset://book-covers/anna.png', coverGradientColors: ['#111', '#222'], coverLabel: 'АК' },
+  ]));
+  const p = (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
+  expect(p.quotes[0].cover).toEqual({ imageUrl: 'asset://book-covers/anna.png', gradientColors: ['#111', '#222'], label: 'АК' });
+  expect(p.quotes[1].cover).toBeNull();
+  expect(Book.find).toHaveBeenCalledWith({ _id: { $in: [bookId] } });
+});
+
+test('05.12: город в профиле только при showCity', async () => {
+  users[B].city = 'Тбилиси';
+  let p = (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
+  expect(p.city).toBeNull();
+  users[B].showCity = true;
+  p = (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
+  expect(p.city).toBe('Тбилиси');
 });

@@ -39,11 +39,16 @@ function chain(value) {
   return q;
 }
 
+// 05.12.2026: события friends:changed в личные комнаты.
+const emitted = [];
+const fakeIo = { to: (room) => ({ emit: (event) => emitted.push(`${room} ${event}`) }) };
+
 let server;
 let baseUrl;
 beforeAll((done) => {
   const app = express();
   app.use(express.json());
+  app.set('io', fakeIo);
   app.use('/api/friends', routes);
   app.use(errorHandler);
   server = app.listen(0, () => {
@@ -58,6 +63,7 @@ afterAll((done) => {
 const users = {};
 beforeEach(() => {
   jest.clearAllMocks();
+  emitted.length = 0;
   users[A] = { _id: A, name: 'Аня', blockedUsers: [] };
   users[B] = { _id: B, name: 'Вера', blockedUsers: [] };
   User.findById.mockImplementation((id) => chain(users[String(id)] || null));
@@ -144,4 +150,31 @@ test('удалить из друзей — по паре', async () => {
   const r = await call('DELETE', `/${B}`, A);
   expect(r.body.data.status).toBe('none');
   expect(Friendship.deleteOne).toHaveBeenCalledWith({ pairKey: `${A}:${B}` });
+});
+
+test('05.12: заявка, принятие, отказ и удаление шлют friends:changed обоим', async () => {
+  Friendship.findOne.mockResolvedValue(null);
+  Friendship.create.mockResolvedValue({ _id: '64a0000000000000000000f1' });
+  await call('POST', '/requests', A, { userId: B });
+  expect(emitted.sort()).toEqual([`user:${A} friends:changed`, `user:${B} friends:changed`]);
+
+  emitted.length = 0;
+  const f = { _id: '64a0000000000000000000f1', requesterId: A, addresseeId: B, status: 'pending', save: jest.fn() };
+  Friendship.findOne.mockResolvedValue(f);
+  await call('POST', '/requests/64a0000000000000000000f1/accept', B);
+  expect(emitted.sort()).toEqual([`user:${A} friends:changed`, `user:${B} friends:changed`]);
+
+  emitted.length = 0;
+  Friendship.findOne.mockResolvedValue({ ...f, status: 'pending' });
+  await call('POST', '/requests/64a0000000000000000000f1/decline', B);
+  expect(emitted.length).toBe(2);
+
+  emitted.length = 0;
+  Friendship.deleteOne.mockResolvedValue({ deletedCount: 1 });
+  await call('DELETE', `/${B}`, A);
+  expect(emitted.length).toBe(2);
+  emitted.length = 0;
+  Friendship.deleteOne.mockResolvedValue({ deletedCount: 0 });
+  await call('DELETE', `/${B}`, A);
+  expect(emitted.length).toBe(0);
 });
