@@ -47,6 +47,8 @@ import '../../features/profile/screens/change_password_screen.dart';
 import '../../features/profile/screens/purchase_email_screen.dart';
 import '../../features/social/screens/friends_screen.dart';
 import '../../features/social/screens/user_profile_screen.dart';
+import '../../features/social/providers/friends_provider.dart';
+import '../../features/social/services/user_events_service.dart';
 
 // — Key для ShellRoute navigator —
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
@@ -447,14 +449,23 @@ class _ScaffoldWithBottomBar extends StatelessWidget {
           const MiniPlayer(),
           // V4 (1.0.5): точка на «Клубе», если в чатах клубов есть новые.
           // Первое чтение clubUnreadProvider здесь же запускает подсчёт.
+          // 05.12.2026: точка на «Профиле» — входящие заявки в друзья.
+          // userEventsProvider держит личное подключение к серверу, пока
+          // пользователь вошёл: заявки и дружба обновляются сразу.
           Consumer(
-            builder: (context, ref, _) => AppBottomBar(
-              currentIndex: _currentIndex(context),
-              onTap: (index) => _onTabTap(context, index),
-              clubHasUnread: ref.watch(
-                clubUnreadProvider.select((s) => s.total > 0),
-              ),
-            ),
+            builder: (context, ref, _) {
+              ref.watch(userEventsProvider);
+              return AppBottomBar(
+                currentIndex: _currentIndex(context),
+                onTap: (index) => _onTabTap(context, index),
+                clubHasUnread: ref.watch(
+                  clubUnreadProvider.select((s) => s.total > 0),
+                ),
+                profileHasDot: ref.watch(
+                  friendsProvider.select((s) => s.requests.isNotEmpty),
+                ),
+              );
+            },
           ),
         ],
       ),
