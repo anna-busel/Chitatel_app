@@ -30,6 +30,33 @@ class FriendRequestItem {
   final SocialPerson from;
 }
 
+/// Обложка книги каталога у цитаты (05.12.2026): те же поля, что у книги,
+/// рисуется через BookCoverImage.
+class QuoteCover {
+  const QuoteCover({
+    required this.imageUrl,
+    required this.gradientColors,
+    required this.label,
+  });
+
+  final String imageUrl;
+  final List<String> gradientColors;
+  final String label;
+
+  static QuoteCover? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final colors = raw['gradientColors'] is List
+        ? (raw['gradientColors'] as List).map((c) => c.toString()).toList()
+        : const <String>[];
+    return QuoteCover(
+      imageUrl: (raw['imageUrl'] ?? '').toString(),
+      gradientColors:
+          colors.length >= 2 ? colors : const ['#1A0E08', '#3A2018'],
+      label: (raw['label'] ?? '').toString(),
+    );
+  }
+}
+
 /// Публичная цитата в профиле (без ИИ-разбора).
 class PublicQuote {
   const PublicQuote({
@@ -37,6 +64,7 @@ class PublicQuote {
     required this.text,
     this.author,
     this.bookTitle,
+    this.cover,
   });
 
   final String id;
@@ -44,11 +72,15 @@ class PublicQuote {
   final String? author;
   final String? bookTitle;
 
+  /// Обложка, если цитата из книги каталога (05.12.2026), иначе null.
+  final QuoteCover? cover;
+
   factory PublicQuote.fromJson(Map<String, dynamic> json) => PublicQuote(
         id: (json['id'] ?? '').toString(),
         text: (json['text'] ?? '').toString(),
         author: json['author'] as String?,
         bookTitle: json['bookTitle'] as String?,
+        cover: QuoteCover.fromJson(json['cover']),
       );
 }
 
@@ -65,6 +97,10 @@ class PublicProfile {
     required this.friendshipStatus,
     this.requestId,
     required this.quotes,
+    this.city,
+    this.clubSince,
+    this.joinedAt,
+    this.friendsPreview = const [],
   });
 
   final String id;
@@ -78,11 +114,28 @@ class PublicProfile {
   final String? requestId;
   final List<PublicQuote> quotes;
 
+  /// Город — только если участница сама включила «Показывать в профиле».
+  final String? city;
+
+  /// Первый месяц клуба «YYYY-MM» (у Анны нет), иначе null.
+  final String? clubSince;
+
+  /// Дата регистрации — «С нами с …», если в клубе не была.
+  final DateTime? joinedAt;
+
+  /// До 3 друзей для строки под именем (сначала с фото).
+  final List<SocialPerson> friendsPreview;
+
   factory PublicProfile.fromJson(Map<String, dynamic> json) {
     final friendship = (json['friendship'] is Map)
         ? (json['friendship'] as Map).cast<String, dynamic>()
         : const <String, dynamic>{};
     final rawQuotes = json['quotes'] is List ? json['quotes'] as List : const [];
+    final rawPreview =
+        json['friendsPreview'] is List ? json['friendsPreview'] as List : const [];
+    final joined = json['joinedAt'];
+    final city = (json['city'] ?? '').toString().trim();
+    final since = (json['clubSince'] ?? '').toString();
     return PublicProfile(
       id: (json['id'] ?? '').toString(),
       name: (json['name'] ?? '').toString(),
@@ -99,7 +152,46 @@ class PublicProfile {
           .whereType<Map>()
           .map((q) => PublicQuote.fromJson(q.cast<String, dynamic>()))
           .toList(),
+      city: city.isEmpty ? null : city,
+      clubSince: since.isEmpty ? null : since,
+      joinedAt: joined is String ? DateTime.tryParse(joined) : null,
+      friendsPreview: rawPreview
+          .whereType<Map>()
+          .map((m) => SocialPerson.fromJson(m.cast<String, dynamic>()))
+          .toList(),
     );
+  }
+
+  /// Строка под именем: «Тбилиси · В клубе с июля 2026» (05.12.2026).
+  /// Клуб — если был в клубе, иначе «С нами с …» по дате регистрации.
+  String get metaLine {
+    final parts = <String>[];
+    if (city != null) parts.add(city!);
+    final since = _parseMonth(clubSince);
+    if (since != null) {
+      parts.add('В клубе с ${_monthYear(since.$1, since.$2)}');
+    } else if (joinedAt != null) {
+      final d = joinedAt!.toLocal();
+      parts.add('С нами с ${_monthYear(d.year, d.month)}');
+    }
+    return parts.join(' · ');
+  }
+
+  static (int, int)? _parseMonth(String? v) {
+    if (v == null) return null;
+    final m = RegExp(r'^(\d{4})-(\d{1,2})$').firstMatch(v);
+    if (m == null) return null;
+    final month = int.parse(m.group(2)!);
+    if (month < 1 || month > 12) return null;
+    return (int.parse(m.group(1)!), month);
+  }
+
+  static String _monthYear(int year, int month) {
+    const names = [
+      'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+      'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря',
+    ];
+    return '${names[month - 1]} $year';
   }
 }
 
