@@ -7,6 +7,7 @@ import '../../core/theme/app_typography.dart';
 import '../../features/club/services/block_service.dart';
 import '../../features/club/services/club_api_service.dart';
 import '../services/content_report_service.dart';
+import 'fit_or_scroll.dart';
 
 /// Общая жалоба и блокировка автора (UPDATES-PLAN A3, 05.11.2026).
 ///
@@ -70,7 +71,8 @@ Future<bool> showReportSheet(
       builder: (ctx, setSheetState) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Column(
+          child: SheetScroll(
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Padding(
@@ -105,6 +107,7 @@ Future<bool> showReportSheet(
                 ),
             ],
           ),
+        ),
         ),
       ),
     ),

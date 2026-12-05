@@ -5,6 +5,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../features/diary/providers/ai_consent_provider.dart';
 import 'app_button.dart';
+import 'fit_or_scroll.dart';
 
 /// Модальное окно «ИИ-анализ» (MASTER 4.42).
 ///
@@ -60,7 +61,8 @@ class _AiConsentModalState extends ConsumerState<_AiConsentModal> {
         top: 12,
         bottom: MediaQuery.of(context).viewInsets.bottom + 24,
       ),
-      child: Column(
+      child: SheetScroll(
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -112,6 +114,7 @@ class _AiConsentModalState extends ConsumerState<_AiConsentModal> {
           ),
         ],
       ),
+    ),
     );
   }
 }

@@ -6,6 +6,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../features/profile/providers/profile_provider.dart';
 import 'app_button.dart';
+import 'fit_or_scroll.dart';
 
 /// Правила сообщества перед первой публикацией (UPDATES-PLAN A3, 05.11.2026).
 ///
@@ -93,7 +94,8 @@ class _CommunityRulesSheetState extends ConsumerState<_CommunityRulesSheet> {
       ),
       child: SafeArea(
         top: false,
-        child: Column(
+        child: SheetScroll(
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -168,6 +170,7 @@ class _CommunityRulesSheetState extends ConsumerState<_CommunityRulesSheet> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
