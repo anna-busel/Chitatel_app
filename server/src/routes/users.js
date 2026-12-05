@@ -9,6 +9,8 @@ const User = require('../models/User');
 const Friendship = require('../models/Friendship');
 const Report = require('../models/Report');
 const Quote = require('../models/Quote');
+const Book = require('../models/Book');
+const { emitToUser } = require('../socket');
 
 /**
  * Блокировка участника участником + жалоба на пользователя (Фаза 6, A1).
@@ -80,8 +82,73 @@ router.get('/blocked', async (req, res, next) => {
  * служебный аккаунт (staffOnly) → 404. Отдаёт: имя, аватар, «о себе», число
  * друзей, статус дружбы со мной и публичные цитаты (без ИИ-анализа).
  * Полка, фото и серия добавятся с G, H, I.
+ *
+ * 05.12.2026 (вид профиля): joinedAt — дата регистрации («С нами с …»),
+ * clubSince — первый месяц клуба «YYYY-MM» («В клубе с …», у Анны нет);
+ * city — только при showCity (включает сама в «Редактировать профиль»);
+ * friendsPreview — до 3 друзей для строки под именем (сначала с фото, потом
+ * недавние; заблокированные мной и меня, удалённые, забаненные и служебные —
+ * пропускаются); у цитаты из каталога — обложка книги (cover).
  */
 const QUOTES_LIMIT = 30;
+const PREVIEW_LIMIT = 3;
+const PREVIEW_SCAN = 30;
+
+/** Первый месяц клуба «YYYY-MM» из ключей clubMonthsEntitled («2026-7»), иначе null. */
+function clubSince(keys) {
+  let best = null;
+  for (const k of keys || []) {
+    const m = /^(\d{4})-(\d{1,2})$/.exec(String(k));
+    if (!m) {continue;}
+    const v = Number(m[1]) * 12 + Number(m[2]);
+    if (best === null || v < best.v) {best = { v, s: `${m[1]}-${String(m[2]).padStart(2, '0')}` };}
+  }
+  return best ? best.s : null;
+}
+
+/** До 3 друзей участницы для строки «Друзья: …» под именем. */
+async function friendsPreview(targetId, meBlocked, meId) {
+  const rows = await Friendship.find({
+    status: 'accepted',
+    $or: [{ requesterId: targetId }, { addresseeId: targetId }],
+  })
+    .select('requesterId addresseeId acceptedAt')
+    .sort({ acceptedAt: -1 })
+    .limit(PREVIEW_SCAN)
+    .lean();
+  const ids = rows.map((f) => (String(f.requesterId) === String(targetId) ? f.addresseeId : f.requesterId));
+  if (!ids.length) {return [];}
+  const users = await User.find({ _id: { $in: ids } })
+    .select('name avatarUrl isDeleted isBanned staffOnly blockedUsers')
+    .lean();
+  const byId = new Map(users.map((u) => [String(u._id), u]));
+  const visible = ids
+    .map((id) => byId.get(String(id)))
+    .filter((u) => u && !u.isDeleted && !u.isBanned && !u.staffOnly
+      && !meBlocked.has(String(u._id))
+      && !(u.blockedUsers || []).some((b) => String(b) === meId));
+  const withPhoto = visible.filter((u) => u.avatarUrl);
+  const noPhoto = visible.filter((u) => !u.avatarUrl);
+  return [...withPhoto, ...noPhoto].slice(0, PREVIEW_LIMIT).map((u) => ({
+    id: String(u._id),
+    name: u.name || '',
+    avatarUrl: u.avatarUrl || null,
+  }));
+}
+
+/** Обложки книг каталога для цитат: bookId → { imageUrl, gradientColors, label }. */
+async function quoteCovers(quotes) {
+  const ids = [...new Set(quotes.filter((q) => q.bookId).map((q) => String(q.bookId)))];
+  if (!ids.length) {return new Map();}
+  const books = await Book.find({ _id: { $in: ids } })
+    .select('coverImageUrl coverGradientColors coverLabel')
+    .lean();
+  return new Map(books.map((b) => [String(b._id), {
+    imageUrl: b.coverImageUrl || '',
+    gradientColors: b.coverGradientColors || [],
+    label: b.coverLabel || '',
+  }]));
+}
 
 function friendshipStatus(row, meId) {
   if (!row) {return { status: 'none', requestId: null };}
@@ -100,7 +167,7 @@ router.get('/:id/profile', async (req, res, next) => {
     const [me, target] = await Promise.all([
       User.findById(meId).select('blockedUsers').lean(),
       User.findById(targetId)
-        .select('name avatarUrl bio role isDeleted isBanned staffOnly blockedUsers')
+        .select('name avatarUrl bio role isDeleted isBanned staffOnly blockedUsers createdAt clubMonthsEntitled city showCity')
         .lean(),
     ]);
     const blockedEitherWay =
@@ -124,6 +191,11 @@ router.get('/:id/profile', async (req, res, next) => {
         .limit(QUOTES_LIMIT)
         .lean(),
     ]);
+    const meBlocked = new Set(((me && me.blockedUsers) || []).map(String));
+    const [preview, covers] = await Promise.all([
+      friendsCount > 0 ? friendsPreview(targetId, meBlocked, meId) : [],
+      quoteCovers(quotes),
+    ]);
 
     return success(res, {
       profile: {
@@ -133,7 +205,11 @@ router.get('/:id/profile', async (req, res, next) => {
         bio: target.bio || '',
         isAdmin: target.role === 'admin',
         isMe,
+        city: target.showCity && target.city ? String(target.city).trim() || null : null,
+        joinedAt: target.createdAt || null,
+        clubSince: target.role === 'admin' ? null : clubSince(target.clubMonthsEntitled),
         friendsCount,
+        friendsPreview: preview,
         friendship: isMe ? { status: 'me', requestId: null } : friendshipStatus(pair, meId),
         quotes: quotes.map((q) => ({
           id: String(q._id),
@@ -141,6 +217,7 @@ router.get('/:id/profile', async (req, res, next) => {
           author: q.author || null,
           bookTitle: q.bookTitle || null,
           bookId: q.bookId ? String(q.bookId) : null,
+          cover: (q.bookId && covers.get(String(q.bookId))) || null,
           createdAt: q.createdAt,
         })),
       },
@@ -182,7 +259,13 @@ router.post('/:id/block', async (req, res, next) => {
       { $addToSet: { blockedUsers: targetId } }
     );
     // F2 (27.11.2026): блокировка рвёт дружбу и снимает заявку в обе стороны.
-    await Friendship.deleteOne({ pairKey: Friendship.pairKeyOf(req.user.userId, targetId) });
+    const broke = await Friendship.deleteOne({ pairKey: Friendship.pairKeyOf(req.user.userId, targetId) });
+    // 05.12.2026: открытые приложения обоих перечитывают друзей и заявки.
+    if (broke && broke.deletedCount) {
+      const io = req.app && req.app.get ? req.app.get('io') : null;
+      emitToUser(io, req.user.userId, 'friends:changed', {});
+      emitToUser(io, targetId, 'friends:changed', {});
+    }
 
     return success(res, { blocked: true, userId: targetId });
   } catch (err) {
