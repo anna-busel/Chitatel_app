@@ -2,14 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_spacing.dart';
-import '../../../core/network/api_client.dart';
-import '../../../core/network/api_endpoints.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/services/purchase_target.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../models/app_notification.dart';
 import '../providers/notification_provider.dart';
+import '../../social/providers/friends_provider.dart';
 
 /// Экран уведомлений (MASTER 4.30). Открывается с колокольчика в шапке главной.
 ///
@@ -305,10 +304,14 @@ class _FriendRequestActionsState extends ConsumerState<_FriendRequestActions> {
   Future<void> _answer(bool accept) async {
     setState(() => _busy = true);
     try {
-      final dio = ref.read(apiClientProvider).dio;
-      await dio.post(accept
-          ? ApiEndpoints.friendRequestAccept(widget.requestId)
-          : ApiEndpoints.friendRequestDecline(widget.requestId));
+      // 05.12.2026: через общее состояние друзей — список «Друзья», точка
+      // на вкладке и открытые профили обновляются сразу.
+      final friends = ref.read(friendsProvider.notifier);
+      if (accept) {
+        await friends.accept(widget.requestId);
+      } else {
+        await friends.decline(widget.requestId);
+      }
       if (!mounted) return;
       setState(() {
         _busy = false;

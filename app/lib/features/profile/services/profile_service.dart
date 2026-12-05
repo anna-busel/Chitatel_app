@@ -12,6 +12,7 @@ class UserProfile {
     this.email,
     this.avatarUrl,
     this.city,
+    this.showCity = false,
     this.bio = '',
     required this.authProvider,
     required this.subscriptionStatus,
@@ -28,6 +29,9 @@ class UserProfile {
   final String? email;
   final String? avatarUrl;
   final String? city;
+
+  /// Показывать город в профиле другим (05.12.2026, по умолчанию нет).
+  final bool showCity;
 
   /// Описание профиля «О себе» (F1, 27.11.2026), до 300 символов.
   final String bio;
@@ -62,6 +66,7 @@ class UserProfile {
       email: email,
       avatarUrl: avatarUrl,
       city: city,
+      showCity: showCity,
       bio: bio,
       authProvider: authProvider,
       subscriptionStatus: subscriptionStatus,
@@ -98,6 +103,7 @@ class UserProfile {
       email: j['email']?.toString(),
       avatarUrl: j['avatarUrl']?.toString(),
       city: j['city']?.toString(),
+      showCity: j['showCity'] == true,
       bio: (j['bio'] ?? '').toString(),
       authProvider: (j['authProvider'] ?? 'email').toString(),
       subscriptionStatus: (j['subscriptionStatus'] ?? 'free').toString(),
@@ -306,6 +312,7 @@ class ProfileService {
     String? country,
     String? city,
     String? bio,
+    bool? showCity,
     String? marketingEmail,
     bool? marketingConsent,
   }) async {
@@ -316,6 +323,7 @@ class ProfileService {
         if (country != null) 'country': country,
         if (city != null) 'city': city,
         if (bio != null) 'bio': bio,
+        if (showCity != null) 'showCity': showCity,
         if (marketingEmail != null) 'marketingEmail': marketingEmail,
         if (marketingConsent != null) 'marketingConsent': marketingConsent,
       },

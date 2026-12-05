@@ -14,6 +14,7 @@ class AppBottomBar extends StatelessWidget {
     required this.currentIndex,
     required this.onTap,
     this.clubHasUnread = false,
+    this.profileHasDot = false,
   });
 
   final int currentIndex;
@@ -22,6 +23,9 @@ class AppBottomBar extends StatelessWidget {
   /// V4 (1.0.5): маленькая красная точка на «Клубе» — в чатах клубов есть
   /// непрочитанные (clubUnreadProvider.total > 0). Без числа.
   final bool clubHasUnread;
+
+  /// 05.12.2026: точка на «Профиле» — есть входящие заявки в друзья.
+  final bool profileHasDot;
 
   @override
   Widget build(BuildContext context) {
@@ -69,6 +73,7 @@ class AppBottomBar extends StatelessWidget {
             activeIcon: Icons.person,
             label: 'Профиль',
             isActive: currentIndex == 3,
+            showDot: profileHasDot,
             onTap: () => onTap(3),
           ),
         ],
