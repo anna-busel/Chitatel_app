@@ -217,6 +217,9 @@ const userSchema = new mongoose.Schema(
     blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
     // Описание профиля (UPDATES-PLAN F1, 27.11.2026), до 300 символов.
     bio: { type: String, default: '', maxlength: 300 },
+    // 05.12.2026: город в публичном профиле — только если включила сама
+    // (город из онбординга вводили, не зная, что его увидят другие).
+    showCity: { type: Boolean, default: false },
 
     // Когда участница приняла правила сообщества (UPDATES-PLAN A3, Google UGC
     // policy, 05.11.2026). Без отметки публиковать нельзя: отзыв на разбор

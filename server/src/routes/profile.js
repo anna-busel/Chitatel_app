@@ -44,6 +44,7 @@ function forClient(user) {
       friends: !(user.pushSettings && user.pushSettings.friends === false),
     },
     bio: user.bio || '',
+    showCity: user.showCity === true,
   };
 }
 
@@ -94,6 +95,8 @@ const updateSchema = z.object({
   marketingConsent: z.boolean().optional(),
   // F1 (27.11.2026): описание профиля, пустая строка — стереть.
   bio: z.string().max(300, 'Описание — до 300 символов').trim().optional(),
+  // 05.12.2026: показывать город в публичном профиле.
+  showCity: z.boolean().optional(),
 });
 
 router.patch('/', validate(updateSchema), async (req, res, next) => {
@@ -109,6 +112,7 @@ router.patch('/', validate(updateSchema), async (req, res, next) => {
       update.marketingConsent = req.body.marketingConsent;
     }
     if (typeof req.body.bio === 'string') update.bio = req.body.bio;
+    if (typeof req.body.showCity === 'boolean') update.showCity = req.body.showCity;
 
     if (Object.keys(update).length === 0) {
       throw new AppError('VALIDATION_ERROR', 'Нечего обновлять', 400);
