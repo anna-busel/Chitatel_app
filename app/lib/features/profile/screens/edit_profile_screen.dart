@@ -35,6 +35,9 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   final TextEditingController _nameController = TextEditingController();
   // «О себе» (F1, 27.11.2026).
   final TextEditingController _bioController = TextEditingController();
+  // 05.12.2026: город и «Показывать в профиле» (по умолчанию выключено).
+  final TextEditingController _cityController = TextEditingController();
+  bool _showCity = false;
   final ImagePicker _picker = ImagePicker();
 
   bool _initialized = false;
@@ -45,6 +48,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   void dispose() {
     _nameController.dispose();
     _bioController.dispose();
+    _cityController.dispose();
     super.dispose();
   }
 
@@ -165,7 +169,12 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     try {
       await ref
           .read(profileProvider.notifier)
-          .updateProfile(name: name, bio: _bioController.text.trim());
+          .updateProfile(
+            name: name,
+            bio: _bioController.text.trim(),
+            city: _cityController.text.trim(),
+            showCity: _showCity,
+          );
       if (!mounted) return;
       Navigator.of(context).maybePop();
     } catch (_) {
@@ -192,6 +201,18 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
           onPressed: () => Navigator.of(context).maybePop(),
         ),
         title: Text('Профиль', style: AppTypography.screenTitle),
+        // 05.12.2026: «Сохранить» и наверху — не прячется под клавиатурой.
+        actions: [
+          TextButton(
+            onPressed: _isSaving ? null : _save,
+            child: Text(
+              'Сохранить',
+              style: AppTypography.bodyMedium.copyWith(
+                color: AppColors.terracotta,
+              ),
+            ),
+          ),
+        ],
       ),
       body: profileAsync.when(
         loading: () => const Center(
@@ -207,6 +228,8 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
           if (!_initialized) {
             _nameController.text = profile.name;
             _bioController.text = profile.bio;
+            _cityController.text = profile.city ?? '';
+            _showCity = profile.showCity;
             _initialized = true;
           }
           return _buildForm(profile);
@@ -221,6 +244,9 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
 
     return SafeArea(
       child: ListView(
+        // 05.12.2026: смахнуть вниз — клавиатура прячется; поля и кнопка
+        // прокручиваются и с крупным шрифтом.
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.all(AppSpacing.screenPadding),
         children: [
           Center(
@@ -325,6 +351,44 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                 borderRadius: BorderRadius.circular(12),
                 borderSide: BorderSide(color: AppColors.border),
               ),
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          Text('Город', style: AppTypography.captionMedium),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _cityController,
+            maxLength: 100,
+            textCapitalization: TextCapitalization.words,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => FocusScope.of(context).unfocus(),
+            style: AppTypography.body,
+            decoration: InputDecoration(
+              counterText: '',
+              hintText: 'Например, Минск',
+              filled: true,
+              fillColor: AppColors.cardBackground,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: AppColors.border),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: AppColors.border),
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            value: _showCity,
+            activeColor: AppColors.terracotta,
+            onChanged: (v) => setState(() => _showCity = v),
+            title: Text('Показывать город в профиле', style: AppTypography.body),
+            subtitle: Text(
+              'Его увидят участницы, которые откроют ваш профиль',
+              style: AppTypography.caption,
             ),
           ),
           const SizedBox(height: 16),
