@@ -12,7 +12,7 @@ import '../../../shared/widgets/error_view.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../providers/profile_provider.dart';
 import '../services/profile_service.dart';
-import '../../social/services/social_service.dart';
+import '../../social/providers/friends_provider.dart';
 
 /// Профиль (экран 4.27, задача 6.2).
 ///
@@ -122,7 +122,10 @@ class _ProfileBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return RefreshIndicator(
       color: AppColors.terracotta,
-      onRefresh: () => ref.read(profileProvider.notifier).load(),
+      onRefresh: () async {
+        ref.read(friendsProvider.notifier).load();
+        await ref.read(profileProvider.notifier).load();
+      },
       child: ListView(
         padding: const EdgeInsets.fromLTRB(
           AppSpacing.screenPadding,
@@ -134,7 +137,9 @@ class _ProfileBody extends ConsumerWidget {
           // — Шапка: аватар + имя —
           _ProfileHeader(
             profile: profile,
-            onTap: () => context.push(Routes.editProfile),
+            // 05.12.2026: шапка ведёт в «Мой профиль» (как его видят другие),
+            // редактирование — оттуда, кнопкой «Редактировать профиль».
+            onTap: () => context.push(Routes.userProfile(profile.id)),
           ),
           // F6 (30.11.2026): «о себе», друзья с заявками, «Мой профиль» —
           // как профиль видят другие участницы.
@@ -476,9 +481,9 @@ class _MenuGroup extends StatelessWidget {
   }
 }
 
-/// «О себе» и кнопки «Друзья» / «Мой профиль» под шапкой (F6, 30.11.2026).
-/// Число входящих заявок подгружается отдельно и не мешает профилю, если
-/// сервер не ответил.
+/// «О себе» и карточка «Друзья» под шапкой (F6, 30.11.2026; новый вид
+/// 05.12.2026). Число друзей и заявок — из общего friendsProvider: приходит
+/// заявка или её принимают — карточка меняется сразу.
 class _SocialRow extends ConsumerStatefulWidget {
   const _SocialRow({required this.profile});
 
@@ -489,31 +494,17 @@ class _SocialRow extends ConsumerStatefulWidget {
 }
 
 class _SocialRowState extends ConsumerState<_SocialRow> {
-  int _requests = 0;
-
   @override
   void initState() {
     super.initState();
-    _loadRequests();
-  }
-
-  Future<void> _loadRequests() async {
-    try {
-      final list = await ref.read(socialServiceProvider).fetchRequests();
-      if (mounted) setState(() => _requests = list.length);
-    } catch (_) {
-      // Нет ответа — просто без счётчика.
-    }
+    Future.microtask(() => ref.read(friendsProvider.notifier).load());
   }
 
   @override
   Widget build(BuildContext context) {
     final bio = widget.profile.bio.trim();
-    final style = OutlinedButton.styleFrom(
-      foregroundColor: AppColors.textPrimary,
-      side: const BorderSide(color: AppColors.border),
-      minimumSize: const Size.fromHeight(40),
-    );
+    final s = ref.watch(friendsProvider);
+    final requests = s.requests.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -521,33 +512,87 @@ class _SocialRowState extends ConsumerState<_SocialRow> {
           const SizedBox(height: 10),
           Text(bio, style: AppTypography.body),
         ],
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton(
-                style: style,
-                onPressed: () async {
-                  await context.push(Routes.friends);
-                  _loadRequests();
-                },
-                child: Text(
-                  _requests > 0 ? 'Друзья · заявки $_requests' : 'Друзья',
-                ),
+        const SizedBox(height: 14),
+        Material(
+          color: AppColors.cardBackground,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+          child: InkWell(
+            onTap: () => context.push(Routes.friends),
+            borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.people_outline,
+                    size: 24,
+                    color: AppColors.terracotta,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        style: AppTypography.bodyLargeMedium.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                        children: [
+                          const TextSpan(text: 'Друзья'),
+                          if (s.loaded)
+                            TextSpan(
+                              text: ' · ${s.friends.length}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w400,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (requests > 0) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.terracotta,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        _requestsLabel(requests),
+                        style: AppTypography.smallMedium.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 6),
+                  const Icon(
+                    Icons.chevron_right,
+                    size: 20,
+                    color: AppColors.textSecondary,
+                  ),
+                ],
               ),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton(
-                style: style,
-                onPressed: () =>
-                    context.push(Routes.userProfile(widget.profile.id)),
-                child: const Text('Мой профиль'),
-              ),
-            ),
-          ],
+          ),
         ),
       ],
     );
+  }
+
+  static String _requestsLabel(int n) {
+    final m10 = n % 10;
+    final m100 = n % 100;
+    if (m10 == 1 && m100 != 11) return '$n заявка';
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return '$n заявки';
+    return '$n заявок';
   }
 }
