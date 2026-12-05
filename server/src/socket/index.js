@@ -26,6 +26,8 @@ const { computeClubAccess } = require('../middleware/subscription');
  *     `chat:reaction_updated` — изменены реакции (4.7)
  *     `chat:message_hidden` — модератор скрыл сообщение (4.4)
  *     `chat:user_typing` — кто-то печатает
+ *     `friends:changed` — изменились мои друзья или заявки (05.12.2026,
+ *       личная комната `user:<id>`, см. emitToUser)
  *
  *   Клиент → Сервер:
  *     `chat:typing` — я печатаю (broadcast'им остальным)
@@ -107,9 +109,17 @@ const setupSocket = (io) => {
     try {
       logger.info(`Socket connected: user=${userId} club=${clubMonthId}`);
 
+      // 05.12.2026: личная комната `user:<id>` — события, которые касаются
+      // только этого человека (друзья: friends:changed). Подключение без
+      // clubMonthId — только личная комната (приложение держит его всегда,
+      // пока пользователь вошёл); с clubMonthId — ещё и комната клуба.
+      await socket.join(`user:${String(userId)}`);
+
       if (!clubMonthId) {
-        socket.emit('error', { code: 'NOT_FOUND', message: 'clubMonthId обязателен' });
-        socket.disconnect(true);
+        socket.emit('connected', { clubMonthId: null, canPost: false });
+        socket.on('disconnect', () => {
+          logger.info(`Socket disconnected: user=${userId} (personal)`);
+        });
         return;
       }
 
@@ -179,4 +189,13 @@ const emitToClub = (io, clubMonthId, event, payload) => {
   io.to(roomName).emit(event, payload);
 };
 
-module.exports = { setupSocket, emitToClub };
+/**
+ * Событие одному человеку (во все его подключения: личное и клубные).
+ * 05.12.2026: friends:changed — заявка, принятие, отказ, удаление, блокировка.
+ */
+const emitToUser = (io, userId, event, payload) => {
+  if (!io || !userId) return;
+  io.to(`user:${String(userId)}`).emit(event, payload || {});
+};
+
+module.exports = { setupSocket, emitToClub, emitToUser };

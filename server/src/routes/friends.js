@@ -7,6 +7,7 @@ const logger = require('../config/logger');
 const User = require('../models/User');
 const Friendship = require('../models/Friendship');
 const pushService = require('../services/push.service');
+const { emitToUser } = require('../socket');
 
 /**
  * Взаимные друзья (UPDATES-PLAN F2/F3, 27.11.2026). Под /api/friends:
@@ -39,6 +40,18 @@ function notify(userId, payload) {
   Promise.resolve()
     .then(() => pushService.sendToUser(String(userId), payload, 'friends'))
     .catch((err) => logger.warn('friends: пуш не отправлен', { message: err.message }));
+}
+
+/** 05.12.2026: обоим открытым приложениям — перечитать друзей и заявки. */
+function changed(req, ...userIds) {
+  const io = req.app && req.app.get ? req.app.get('io') : null;
+  for (const id of userIds) {
+    try {
+      emitToUser(io, id, 'friends:changed', {});
+    } catch (err) {
+      logger.warn('friends: событие не отправлено', { message: err.message });
+    }
+  }
 }
 
 const requestPush = (from, requestId) => ({
@@ -128,6 +141,7 @@ router.post('/requests', async (req, res, next) => {
       existing.acceptedAt = new Date();
       await existing.save();
       notify(existing.requesterId, acceptedPush({ _id: me, name: meDoc && meDoc.name }));
+      changed(req, me, target);
       return success(res, { status: 'accepted' });
     }
 
@@ -148,6 +162,7 @@ router.post('/requests', async (req, res, next) => {
       throw err;
     }
     notify(target, requestPush({ _id: me, name: meDoc && meDoc.name }, created._id));
+    changed(req, me, target);
     return success(res, { status: 'pending', requestId: String(created._id) });
   } catch (err) {
     return next(err);
@@ -170,6 +185,7 @@ router.post('/requests/:id/accept', async (req, res, next) => {
     await f.save();
     const me = await User.findById(req.user.userId).select('name').lean();
     notify(f.requesterId, acceptedPush({ _id: req.user.userId, name: me && me.name }));
+    changed(req, req.user.userId, f.requesterId);
     return success(res, { status: 'accepted', userId: String(f.requesterId) });
   } catch (err) {
     return next(err);
@@ -180,6 +196,7 @@ router.post('/requests/:id/decline', async (req, res, next) => {
   try {
     const f = await pendingForMe(req);
     await Friendship.deleteOne({ _id: f._id });
+    changed(req, req.user.userId, f.requesterId);
     return success(res, { status: 'none', userId: String(f.requesterId) });
   } catch (err) {
     return next(err);
@@ -190,7 +207,8 @@ router.delete('/:userId', async (req, res, next) => {
   try {
     const other = req.params.userId;
     if (!isId(other)) {throw new AppError('NOT_FOUND', 'Пользователь не найден', 404);}
-    await Friendship.deleteOne({ pairKey: Friendship.pairKeyOf(req.user.userId, other) });
+    const r = await Friendship.deleteOne({ pairKey: Friendship.pairKeyOf(req.user.userId, other) });
+    if (r && r.deletedCount) {changed(req, req.user.userId, other);}
     return success(res, { status: 'none', userId: other });
   } catch (err) {
     return next(err);
