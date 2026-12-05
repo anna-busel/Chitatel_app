@@ -8,6 +8,7 @@ import '../../../shared/widgets/app_text_field.dart';
 import '../../../shared/widgets/ai_consent_modal.dart';
 import '../providers/ai_consent_provider.dart';
 import '../providers/diary_provider.dart';
+import '../../../shared/widgets/fit_or_scroll.dart';
 
 /// Шторка «Новая цитата» (MASTER 4.17).
 ///
@@ -140,7 +141,8 @@ class _QuoteSheetState extends ConsumerState<_QuoteSheet> {
         top: 12,
         bottom: MediaQuery.of(context).viewInsets.bottom + 24,
       ),
-      child: Column(
+      child: SheetScroll(
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -224,6 +226,7 @@ class _QuoteSheetState extends ConsumerState<_QuoteSheet> {
           ),
         ],
       ),
+    ),
     );
   }
 }

@@ -7,6 +7,7 @@ import '../../../core/theme/app_typography.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../models/chat_message.dart';
 import '../services/club_api_service.dart';
+import '../../../shared/widgets/fit_or_scroll.dart';
 
 /// Шторка «Вопрос Анне» из чата клуба (решение Анны 15.11.2026).
 ///
@@ -150,7 +151,8 @@ class _AskQuestionSheetState extends ConsumerState<AskQuestionSheet> {
           top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-            child: Column(
+            child: SheetScroll(
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -249,6 +251,7 @@ class _AskQuestionSheetState extends ConsumerState<AskQuestionSheet> {
                 ),
               ],
             ),
+          ),
           ),
         ),
       ),
