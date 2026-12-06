@@ -329,6 +329,16 @@ class _FriendRequestActionsState extends ConsumerState<_FriendRequestActions> {
 
   @override
   Widget build(BuildContext context) {
+    // 06.12.2026: заявку уже приняли или отклонили в другом месте (профиль,
+    // список друзей, другой телефон) — кнопки больше не показываем.
+    final friends = ref.watch(friendsProvider);
+    if (_result == null &&
+        !_busy &&
+        friends.loaded &&
+        !friends.failed &&
+        !friends.requests.any((r) => r.id == widget.requestId)) {
+      return const SizedBox.shrink();
+    }
     if (_result != null) {
       return Padding(
         padding: const EdgeInsets.only(top: 6),
