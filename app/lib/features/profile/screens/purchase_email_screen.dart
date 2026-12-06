@@ -184,19 +184,41 @@ class _PurchaseEmailScreenState extends ConsumerState<PurchaseEmailScreen> {
                       style: AppTypography.serifSectionTitle,
                     ),
                     const SizedBox(height: 8),
-                    Text(
-                      sent
-                          ? 'Мы отправили код на $_sentTo. Введите его ниже. '
-                              'Если письма нет, проверьте папку «Спам».'
-                          : 'Если доступ оформлен на другую почту, укажите её. '
-                              'Мы пришлём на неё код, и после подтверждения '
-                              'всё, что оформлено на эту почту, откроется в этом '
-                              'аккаунте.',
-                      style: AppTypography.body.copyWith(
-                        color: AppColors.textTertiary,
-                        height: 1.5,
+                    if (sent) ...[
+                      Text(
+                        'Мы отправили код на',
+                        style: AppTypography.body.copyWith(
+                          color: AppColors.textTertiary,
+                          height: 1.5,
+                        ),
                       ),
-                    ),
+                      // 06.12.2026: почту крупно — опечатку видно сразу.
+                      Text(
+                        _sentTo!,
+                        style: AppTypography.bodyLargeMedium.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Введите код ниже. Если письма нет, проверьте папку '
+                        '«Спам» и правильно ли написана почта.',
+                        style: AppTypography.body.copyWith(
+                          color: AppColors.textTertiary,
+                          height: 1.5,
+                        ),
+                      ),
+                    ] else
+                      Text(
+                        'Если доступ оформлен на другую почту, укажите её. '
+                        'Мы пришлём на неё код, и после подтверждения '
+                        'всё, что оформлено на эту почту, откроется в этом '
+                        'аккаунте.',
+                        style: AppTypography.body.copyWith(
+                          color: AppColors.textTertiary,
+                          height: 1.5,
+                        ),
+                      ),
                     if (_linked.isNotEmpty && !sent) ...[
                       const SizedBox(height: 16),
                       Text(
@@ -239,7 +261,7 @@ class _PurchaseEmailScreenState extends ConsumerState<PurchaseEmailScreen> {
                                   _sentTo = null;
                                   _codeController.clear();
                                 }),
-                        child: const Text('Указать другую почту'),
+                        child: const Text('Не та почта? Изменить'),
                       ),
                     ],
                   ],
