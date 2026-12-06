@@ -350,7 +350,12 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
       return SocialButton(
         label: 'Редактировать профиль',
         filled: false,
-        onTap: () => context.push(Routes.editProfile),
+        // 06.12.2026: вернулись из редактирования — перечитать профиль
+        // (город, «о себе», фото сразу видны).
+        onTap: () async {
+          await context.push(Routes.editProfile);
+          if (mounted) _load();
+        },
       );
     }
     if (p.friendshipStatus == 'incoming' && p.requestId != null) {
