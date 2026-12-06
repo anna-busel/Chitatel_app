@@ -11,6 +11,7 @@ import '../../payments/providers/store_prices_provider.dart';
 import '../../payments/season_window.dart';
 import '../../payments/services/purchase_service.dart';
 import '../models/club_access.dart';
+import '../models/club_meeting.dart';
 import '../models/club_summary.dart';
 import '../providers/club_provider.dart';
 import '../providers/club_unread_provider.dart';
@@ -67,6 +68,9 @@ class _ClubScreenState extends ConsumerState<ClubScreen>
   /// Индекс вкладки «Чат» в TabBar (Разборы / Чат).
   static const int _chatTabIndex = 1;
 
+  /// Открыта вкладка «Чат» — блоки под названием клуба свёрнуты (06.12.2026).
+  bool _onChat = false;
+
   /// Счётчики непрочитанных (V2). Ссылка на notifier сохранена заранее —
   /// в dispose() ref уже не читаем.
   late final ClubUnreadNotifier _unread;
@@ -76,6 +80,7 @@ class _ClubScreenState extends ConsumerState<ClubScreen>
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     _tabController.addListener(_syncChatOpen);
+    _tabController.addListener(_syncHeader);
     _unread = ref.read(clubUnreadProvider.notifier);
     // V2: открыли клуб — перечитать счётчики. Если клуб уже в кеше,
     // ref.listen ниже не сработает, поэтому зовём здесь (после кадра).
@@ -91,6 +96,7 @@ class _ClubScreenState extends ConsumerState<ClubScreen>
   @override
   void dispose() {
     _tabController.removeListener(_syncChatOpen);
+    _tabController.removeListener(_syncHeader);
     _unread.releaseChatOpen(this);
     _tabController.dispose();
     super.dispose();
@@ -101,6 +107,13 @@ class _ClubScreenState extends ConsumerState<ClubScreen>
     if (!mounted || !ref.read(clubOpenChatRequestProvider)) return;
     ref.read(clubOpenChatRequestProvider.notifier).state = false;
     _tabController.animateTo(_chatTabIndex);
+  }
+
+  /// Вкладка сменилась — свернуть или развернуть шапку клуба.
+  void _syncHeader() {
+    if (!mounted) return;
+    final onChat = _tabController.index == _chatTabIndex;
+    if (onChat != _onChat) setState(() => _onChat = onChat);
   }
 
   /// Сообщить счётчику, открыт ли сейчас чат клуба: пока он открыт,
@@ -294,14 +307,52 @@ class _ClubScreenState extends ConsumerState<ClubScreen>
     final compactHeader = MediaQuery.viewInsetsOf(context).bottom > 0 &&
         AppTextScale.isLarge(context);
 
+    // 06.12.2026: на вкладке «Чат» строка с названием клуба остаётся на месте,
+    // а блоки под ней (участницы, встреча, баннеры) плавно сворачиваются —
+    // чату хватает места при любом шрифте. Участницы и встреча переезжают
+    // в строку названия. На «Разборах» — всё как раньше.
+    final now = DateTime.now();
+    final nextMeeting = meetings == null || (isIos && !tier2SoldInStore)
+        ? null
+        : ClubMeeting.nextOf(meetings, now);
+    String? meetingLabel;
+    if (nextMeeting != null) {
+      final d = nextMeeting.startsAt;
+      final today = now.isAfter(d) ||
+          (d.year == now.year && d.month == now.month && d.day == now.day);
+      // Коротко (значок камеры уже говорит «встреча»), чтобы название клуба
+      // рядом оставалось читаемым и с крупным шрифтом.
+      meetingLabel = today
+          ? 'Сегодня'
+          : '${d.day.toString().padLeft(2, '0')}.'
+              '${d.month.toString().padLeft(2, '0')}';
+    }
+
     return Column(
       children: [
         if (!compactHeader) ...[
-          _ClubHeaderSwitcher(
+          _ClubTitleRow(
             monthLabel: clubMonthLabel(club.month),
             title: club.title,
-            onTap: _openSwitcher,
+            onSwitch: _openSwitcher,
+            compact: _onChat,
+            clubMonthId: club.id,
+            meetingLabel: meetingLabel,
+            onMeeting: () => _tabController.animateTo(0),
           ),
+          SizedBox(
+            width: double.infinity,
+            child: AnimatedCrossFade(
+              duration: const Duration(milliseconds: 250),
+              sizeCurve: Curves.easeOut,
+              alignment: Alignment.topCenter,
+              crossFadeState: _onChat
+                  ? CrossFadeState.showSecond
+                  : CrossFadeState.showFirst,
+              secondChild: const SizedBox(width: double.infinity),
+              firstChild: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
           // E2: «N участниц» + аватары. Грузится отдельно и не блокирует клуб;
           // ошибка или пусто — строки просто нет.
           ClubMembersRow(clubMonthId: club.id),
@@ -340,6 +391,10 @@ class _ClubScreenState extends ConsumerState<ClubScreen>
             )
           else if (access.kind == ClubAccessKind.archive)
             _ArchiveBanner(archiveUntil: club.archiveUntilDate),
+                ],
+              ),
+            ),
+          ),
         ],
 
         Container(
@@ -512,6 +567,222 @@ class _SeasonClubBanner extends StatelessWidget {
                   size: 18, color: AppColors.textSecondary),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Строка названия клуба на экране клуба (06.12.2026). Подпись месяца,
+/// название и «⌄» стоят на месте на обеих вкладках — переход не прыгает.
+/// На «Чате» ([compact]) справа появляются кнопка встречи (ведёт на
+/// «Разборы» к карточке с «Подключиться») и аватары с числом участниц.
+class _ClubTitleRow extends StatelessWidget {
+  const _ClubTitleRow({
+    required this.monthLabel,
+    required this.title,
+    required this.onSwitch,
+    required this.compact,
+    required this.clubMonthId,
+    required this.meetingLabel,
+    required this.onMeeting,
+  });
+
+  final String monthLabel;
+  final String title;
+  final VoidCallback onSwitch;
+  final bool compact;
+  final String clubMonthId;
+  final String? meetingLabel;
+  final VoidCallback onMeeting;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.background,
+      child: Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: InkWell(
+                onTap: onSwitch,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 4, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              monthLabel.toUpperCase(),
+                              style: AppTypography.microBold.copyWith(
+                                letterSpacing: 1.2,
+                                color: AppColors.terracotta,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              title,
+                              style: AppTypography.serifSectionTitle,
+                              // Название целиком, как на «Разборах»: длинное
+                              // переносится на вторую строку, не обрезается.
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(
+                        Icons.expand_more,
+                        size: 22,
+                        color: AppColors.textSecondary,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              child: compact
+                  ? Row(
+                      key: const ValueKey('compact'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (meetingLabel != null)
+                          _MeetingChip(label: meetingLabel!, onTap: onMeeting),
+                        _CompactMembers(clubMonthId: clubMonthId),
+                      ],
+                    )
+                  : const SizedBox.shrink(key: ValueKey('full')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MeetingChip extends StatelessWidget {
+  const _MeetingChip({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: Material(
+        color: AppColors.terracotta.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: AppColors.terracotta.withOpacity(0.35),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.videocam_outlined,
+                    size: 16, color: AppColors.terracotta),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: AppTypography.caption.copyWith(
+                    color: AppColors.terracotta,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Аватары и число участниц в строке названия (на «Чате»). Тап — список.
+class _CompactMembers extends ConsumerWidget {
+  const _CompactMembers({required this.clubMonthId});
+
+  final String clubMonthId;
+
+  static const double _avatarSize = 24;
+  static const double _overlap = 8;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final page =
+        ref.watch(clubMembersPreviewProvider(clubMonthId)).valueOrNull;
+    if (page == null || page.count <= 0) return const SizedBox.shrink();
+    final shown = page.members.take(3).toList(growable: false);
+    final step = _avatarSize - _overlap;
+    return InkWell(
+      onTap: () => showClubMembersSheet(
+        context,
+        clubMonthId: clubMonthId,
+        initial: page,
+      ),
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 2, 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (shown.isNotEmpty) ...[
+              SizedBox(
+                width: _avatarSize + step * (shown.length - 1),
+                height: _avatarSize,
+                child: Stack(
+                  children: [
+                    for (var i = 0; i < shown.length; i++)
+                      Positioned(
+                        left: step * i,
+                        top: 0,
+                        child: Container(
+                          width: _avatarSize,
+                          height: _avatarSize,
+                          padding: const EdgeInsets.all(1.5),
+                          decoration: const BoxDecoration(
+                            color: AppColors.background,
+                            shape: BoxShape.circle,
+                          ),
+                          child: MemberAvatar(
+                            name: shown[i].name,
+                            avatarUrl: shown[i].avatarUrl,
+                            isAdmin: shown[i].isAdmin,
+                            size: _avatarSize - 3,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              '${page.count}',
+              style: AppTypography.caption.copyWith(
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const Icon(
+              Icons.chevron_right,
+              size: 18,
+              color: AppColors.textSecondary,
+            ),
+          ],
         ),
       ),
     );
