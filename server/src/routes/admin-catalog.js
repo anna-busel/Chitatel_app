@@ -147,6 +147,21 @@ const AUDIO_ALLOWED_MIME = new Map([
   ['audio/wav', 'wav'],
   ['audio/x-wav', 'wav'],
 ]);
+// 07.12.2026: ogg/opus (голосовые и записи из Telegram) и webm принимаем и
+// переводим ffmpeg в mp3 128k, как подкасты (admin-club.js): iOS не играет
+// ogg, приложение получает обычный mp3. Браузер иногда шлёт для .ogg пустой
+// mime или application/octet-stream — тогда смотрим на расширение.
+const AUDIO_CONVERT_MIME = new Set([
+  'audio/ogg', 'application/ogg', 'audio/opus', 'video/ogg',
+  'audio/webm', 'video/webm',
+]);
+const AUDIO_CONVERT_EXT = new Set(['ogg', 'oga', 'opus', 'webm']);
+
+function needsMp3Convert(file) {
+  if (AUDIO_CONVERT_MIME.has(file.mimetype)) {return true;}
+  const ext = path.extname(file.originalname || '').slice(1).toLowerCase();
+  return AUDIO_CONVERT_EXT.has(ext);
+}
 // Аудио пишем на диск во временную папку (не в память — 500 МБ в буфере
 // роняли процесс по max_memory_restart), в роуте переносим в AUDIO_BASE_PATH.
 const AUDIO_TMP_DIR = path.join(os.tmpdir(), 'chitatel-upload');
@@ -575,11 +590,12 @@ router.post(
         throw new AppError('VALIDATION_ERROR', 'Аудиофайл не получен', 400);
       }
 
-      const ext = AUDIO_ALLOWED_MIME.get(req.file.mimetype);
+      const convert = needsMp3Convert(req.file);
+      const ext = convert ? 'mp3' : AUDIO_ALLOWED_MIME.get(req.file.mimetype);
       if (!ext) {
         throw new AppError(
           'VALIDATION_ERROR',
-          'Недопустимый формат аудио (mp3, m4a, aac, wav)',
+          'Недопустимый формат аудио (mp3, m4a, aac, wav, ogg)',
           400
         );
       }
@@ -587,7 +603,7 @@ router.post(
       const partNumber = req.body.partNumber;
 
       // Если часть с таким номером уже есть и её файл отличается по имени —
-      // удалим старый файл, чтобы не копить мусор на диске.
+      // старый файл удалим после записи нового, чтобы не копить мусор на диске.
       const existing = (book.parts || []).find(
         (p) => p.number === partNumber
       );
@@ -595,11 +611,6 @@ router.post(
         book.bookSlug,
         `part-${partNumber}.${ext}`
       );
-      if (existing && existing.audioFilename && existing.audioFilename !== newRelPath) {
-        const oldFull = path.join(config.audio.basePath, existing.audioFilename);
-        fs.promises.unlink(oldFull).catch(() => {});
-      }
-
       const dir = path.join(config.audio.basePath, book.bookSlug);
       await fs.promises.mkdir(dir, { recursive: true });
       const fullPath = path.join(dir, `part-${partNumber}.${ext}`);
@@ -607,12 +618,35 @@ router.post(
       // не увидят полузаписанную часть. Временный файл multer (в os.tmpdir)
       // может быть на другой ФС — rename не сработает, тогда copyFile.
       const tmpPath = `${fullPath}.tmp`;
-      try {
-        await fs.promises.rename(req.file.path, tmpPath);
-      } catch (_e) {
-        await fs.promises.copyFile(req.file.path, tmpPath);
+      if (convert) {
+        try {
+          await execFileAsync(
+            'ffmpeg',
+            ['-y', '-i', req.file.path, '-vn', '-c:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3', tmpPath],
+            { maxBuffer: 10 * 1024 * 1024 }
+          );
+        } catch (_e) {
+          fs.promises.unlink(tmpPath).catch(() => {});
+          throw new AppError(
+            'VALIDATION_ERROR',
+            'Не получилось перевести файл в mp3. Проверьте, что это аудио, или загрузите mp3',
+            400
+          );
+        }
+      } else {
+        try {
+          await fs.promises.rename(req.file.path, tmpPath);
+        } catch (_e) {
+          await fs.promises.copyFile(req.file.path, tmpPath);
+        }
       }
       await fs.promises.rename(tmpPath, fullPath);
+      // Старый файл части удаляем только после того, как новый записан
+      // (07.12.2026: если перевод в mp3 не удался, старая часть остаётся).
+      if (existing && existing.audioFilename && existing.audioFilename !== newRelPath) {
+        const oldFull = path.join(config.audio.basePath, existing.audioFilename);
+        fs.promises.unlink(oldFull).catch(() => {});
+      }
 
       const duration = await probeDuration(fullPath);
 
