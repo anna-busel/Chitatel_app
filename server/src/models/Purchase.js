@@ -64,6 +64,11 @@ const purchaseSchema = new mongoose.Schema(
     appleProductId: { type: String, default: null },
 
     priceUsd: { type: Number, default: null },
+    // 08.12.2026: сумма и валюта оплаты, как их прислал магазин (Apple: price/1000
+    // и currency из транзакции). priceUsd заполняется только для оплат в USD,
+    // поэтому раньше покупки в рублях, евро и т.п. показывались как $0.
+    priceAmount: { type: Number, default: null },
+    priceCurrency: { type: String, default: null },
 
     purchasedAt: { type: Date, default: Date.now },
     expiresAt: { type: Date, default: null }, // только для подписок

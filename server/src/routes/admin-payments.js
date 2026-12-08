@@ -46,7 +46,7 @@ const PLATFORM_LABEL = {
  *      всегда, а имя и почта подтягиваются отдельным запросом.
  *
  * Параметры: ?platform=all|apple|google|manual, ?type=all|book|package|
- * subscription|archive, ?sandbox=show|hide, ?page=&limit=.
+ * subscription|archive, ?sandbox=show|hide, ?q= (имя/почта), ?page=&limit=.
  */
 router.get('/', async (req, res, next) => {
   try {
@@ -77,11 +77,23 @@ router.get('/', async (req, res, next) => {
       filter.environment = { $ne: 'sandbox' };
     }
 
+    // 08.12.2026: поиск по имени или почте участницы (раньше в «Оплатах» были
+    // только фильтры, искать человека приходилось в CRM).
+    const q = String(req.query.q || '').trim().slice(0, 120);
+    if (q) {
+      const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      const found = await User.find({ $or: [{ name: rx }, { email: rx }, { marketingEmail: rx }] })
+        .select('_id')
+        .limit(500)
+        .lean();
+      filter.userId = { $in: found.map((u) => u._id) };
+    }
+
     // Выручка считается по ТЕМ ЖЕ фильтрам, но всегда без песочницы и только
     // по магазинам — ручная выдача денег не приносит.
     const revenueMatch = { ...filter, environment: { $ne: 'sandbox' } };
 
-    const [rows, total, revenueRows, manualCount] = await Promise.all([
+    const [rows, total, revenueRows, manualCount, otherRows] = await Promise.all([
       Purchase.find(filter)
         .sort({ purchasedAt: -1 })
         .skip(skip)
@@ -96,6 +108,20 @@ router.get('/', async (req, res, next) => {
         ...filter,
         platform: { $nin: ['apple', 'google'] },
       }),
+      // Оплаты в магазинах не в долларах: в выручку в $ не входят (курса нет),
+      // показываем отдельно суммой по каждой валюте.
+      Purchase.aggregate([
+        {
+          $match: {
+            ...revenueMatch,
+            platform: { $in: ['apple', 'google'] },
+            priceCurrency: { $nin: [null, 'USD'] },
+            priceAmount: { $ne: null },
+          },
+        },
+        { $group: { _id: '$priceCurrency', sum: { $sum: '$priceAmount' }, count: { $sum: 1 } } },
+        { $sort: { _id: 1 } },
+      ]),
     ]);
 
     // Имена и почты — одним запросом по всем участницам текущей страницы.
@@ -131,6 +157,9 @@ router.get('/', async (req, res, next) => {
         platformLabel: PLATFORM_LABEL[platformKey] || platformKey,
         isStore,
         priceUsd: p.priceUsd || 0,
+        // Сумма в валюте оплаты (08.12.2026); null у старых записей и ручных выдач.
+        priceAmount: p.priceAmount !== null && p.priceAmount !== undefined ? p.priceAmount : null,
+        priceCurrency: p.priceCurrency || null,
         purchasedAt: p.purchasedAt,
         expiresAt: p.expiresAt || null,
         status: p.status,
@@ -144,6 +173,13 @@ router.get('/', async (req, res, next) => {
       if (r._id === 'google') revenue.google = sum;
       revenue.total += sum;
     });
+
+    // [{ currency: 'RUB', amount: 3490, count: 1 }] — оплаты не в долларах.
+    revenue.other = otherRows.map((r) => ({
+      currency: r._id,
+      amount: Math.round((r.sum || 0) * 100) / 100,
+      count: r.count || 0,
+    }));
 
     return success(res, {
       items,
