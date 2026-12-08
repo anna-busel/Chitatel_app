@@ -45,7 +45,10 @@ function escapeRegex(s) {
 
 const listSchema = z.object({
   q: z.string().trim().max(120).optional().default(''),
-  limit: z.coerce.number().int().min(1).max(100).default(30),
+  // 08.12.2026: «Показать ещё» в админке прибавляет по 40, после двух нажатий
+  // просило 120 и получало «Невалидные данные» (было max(100)), пока не
+  // перезагрузишь страницу. Теперь большее число просто урезается до 1000.
+  limit: z.coerce.number().int().min(1).default(30).transform((v) => Math.min(v, 1000)),
   offset: z.coerce.number().int().min(0).default(0),
   // 02.10.2026: сортировка и фильтры. До этого список отдавал жёстко свежих
   // и без отбора — при 167 участницах остальных можно было найти только
