@@ -47,6 +47,9 @@ const PERIOD_RU = {
 
 const normEmail = (e) => (typeof e === 'string' && e.trim() ? e.trim().toLowerCase() : null);
 
+// Валюты заказа CRM — как enum в models/CrmOrder.js (CURRENCIES).
+const ORDER_CURRENCIES = ['BYN', 'USD', 'RUB', 'GEL', 'EUR'];
+
 /** Название заказа по productId стора, когда продукт CRM не сопоставлен. */
 function titleFromProductId(productId) {
   const pid = String(productId || '');
@@ -150,7 +153,17 @@ function markRefund(order, who, at = new Date()) {
 
 async function createOrder({ client, purchase, tx, platform, key, revoked, product, who, backfill = false }) {
   const productId = purchase.appleProductId;
-  const amount = purchase.priceUsd !== null && purchase.priceUsd !== undefined ? purchase.priceUsd : 0;
+  // 08.12.2026: оплата не в долларах — берём сумму и валюту, как их прислал
+  // магазин (Purchase.priceAmount/priceCurrency), если CRM знает эту валюту.
+  // Иначе остаётся 0 USD, а реальная сумма пишется в историю заказа.
+  const hasUsd = purchase.priceUsd !== null && purchase.priceUsd !== undefined;
+  const storeCur = purchase.priceCurrency || null;
+  const storeAmount = purchase.priceAmount !== null && purchase.priceAmount !== undefined ? purchase.priceAmount : null;
+  const useStore = !hasUsd && storeCur && storeAmount !== null && ORDER_CURRENCIES.includes(storeCur);
+  const amount = hasUsd ? purchase.priceUsd : useStore ? storeAmount : 0;
+  const cur = useStore ? storeCur : 'USD';
+  const paidNote =
+    !hasUsd && !useStore && storeCur && storeAmount !== null ? ` (оплачено ${storeAmount} ${storeCur})` : '';
   const at = tx && tx.purchaseDate ? new Date(tx.purchaseDate) : purchase.purchasedAt || new Date();
   const title = product ? product.name : titleFromProductId(productId);
   const order = new CrmOrder({
@@ -161,12 +174,12 @@ async function createOrder({ client, purchase, tx, platform, key, revoked, produ
     storeProductId: productId || null,
     storeUnmatched: !product,
     price: amount,
-    cur: 'USD',
+    cur,
     status: 'paid',
     source: STORE[platform].source,
     purchaseId: purchase._id,
     storeTxId: key,
-    payments: [{ amount, cur: 'USD', method: STORE[platform].method, at, extId: key }],
+    payments: [{ amount, cur, method: STORE[platform].method, at, extId: key }],
     history: [{ at: new Date(), who, text: `Оплачено в ${who}, доступ выдан автоматически` }],
     // Перенос старых покупок: дата заказа = дата покупки, а не день переноса (27.11).
     ...(backfill ? { createdAt: at } : {}),
@@ -182,7 +195,7 @@ async function createOrder({ client, purchase, tx, platform, key, revoked, produ
     throw err;
   }
   const text = `Заказ №${order.num}: ${title} — ${revoked ? 'возврат' : 'оплата'} в ${who}${
-    amount ? ` (${amount} USD)` : ''
+    amount ? ` (${amount} ${cur})` : paidNote
   }${product ? '' : '. Продукт стора не сопоставлен с продуктом CRM'}`;
   await logEvent(client._id, order._id, who, text, 'order');
   return { order, created: true };
