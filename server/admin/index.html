@@ -298,6 +298,7 @@
           <div class="opt on" data-v="hide" onclick="pickPaySandbox(this)">Без тестовых</div>
           <div class="opt" data-v="show" onclick="pickPaySandbox(this)">С тестовыми</div>
         </div>
+        <input id="paySearch" placeholder="Имя или почта участницы…" oninput="debouncedPay()">
         <div class="hint">Все платежи: реальные списания Apple и Google и доступ, выданный вручную из админки. Суммы — только по магазинам; «вручную» без суммы, доступ выдан без оплаты. Тестовые покупки (TestFlight, проверка ревьюером, лицензионные тестировщицы Google) в выручку не входят никогда.</div>
         <div id="payList"><div class="empty">Загрузка…</div></div>
       </div>
@@ -1340,18 +1341,25 @@ function pickPay(el){ pick(el); _payPlatform=el.dataset.v; _payLimit=100; loadPa
 function pickPayType(el){ pick(el); _payType=el.dataset.v; _payLimit=100; loadPayments(); }
 function pickPaySandbox(el){ pick(el); _paySandbox=el.dataset.v; _payLimit=100; loadPayments(); }
 function payMore(){ _payLimit+=100; loadPayments(); }
+// 08.12.2026: поиск по имени или почте участницы.
+var _payTimer=null;
+function debouncedPay(){ clearTimeout(_payTimer); _payTimer=setTimeout(function(){ _payLimit=100; loadPayments(); },350); }
+// Сумма в валюте оплаты: 3490 RUB → «3 490 RUB».
+function moneyCur(n,cur){ var v=Math.round(n*100)/100; return String(v).replace(/\B(?=(\d{3})+(?!\d))/g,' ')+' '+cur; }
 // Статус записи словами. В модели он нужен для доступа, а в списке отвечает
 // на вопрос «деньги ещё у нас или вернулись».
 var PAY_STATUS={active:'активна',expired:'истекла',refunded:'возврат',cancelled:'отменена'};
 async function loadPayments(){
   var el=document.getElementById('payList');
   try{
-    var d=await api('/admin/payments?limit='+_payLimit+'&platform='+_payPlatform+'&type='+_payType+'&sandbox='+_paySandbox);
+    var d=await api('/admin/payments?limit='+_payLimit+'&platform='+_payPlatform+'&type='+_payType+'&sandbox='+_paySandbox+'&q='+encodeURIComponent(val('paySearch')||''));
     var rev=d.revenue||{apple:0,google:0,total:0};
     var head='<div class="card">'+
       '<div class="kv"><span class="k">Выручка Apple</span><span class="v">'+money(rev.apple)+'</span></div>'+
       '<div class="kv"><span class="k">Выручка Google</span><span class="v">'+money(rev.google)+'</span></div>'+
       '<div class="kv"><span class="k">Итого по магазинам</span><span class="v">'+money(rev.total)+'</span></div>'+
+      // Оплаты не в долларах в итог в $ не входят: курса нет, показываем как есть.
+      ((rev.other&&rev.other.length)?'<div class="kv"><span class="k">Ещё оплаты в других валютах</span><span class="v">'+rev.other.map(function(o){return moneyCur(o.amount,o.currency);}).join(' · ')+'</span></div>':'')+
       '<div class="kv"><span class="k">Выдано вручную</span><span class="v">'+(d.manualCount||0)+' записей</span></div>'+
       '<div class="kv"><span class="k">Всего записей по фильтру</span><span class="v">'+(d.total||0)+'</span></div></div>';
     if(!d.items.length){ el.innerHTML=head+'<div class="empty">Оплат нет</div>'; return; }
@@ -1359,7 +1367,7 @@ async function loadPayments(){
       // Имя → почта → «аккаунт удалён». Раньше в последнем случае стоял
       // прочерк, и запись выглядела ничейной; теперь хотя бы виден id.
       var who;
-      if(p.userName||p.userEmail){ who=esc(p.userName||p.userEmail); }
+      if(p.userName||p.userEmail){ who=esc(p.userName||p.userEmail)+((p.userName&&p.userEmail)?' <span class="muted">'+esc(p.userEmail)+'</span>':''); }
       else if(p.userMissing){ who='<span class="muted">аккаунт удалён · '+esc(String(p.userId).slice(-6))+'</span>'; }
       else { who='—'; }
       if(p.userId && !p.userMissing){ who='<a href="#" style="color:inherit;text-decoration:underline" onclick="tab(\'people\');openUser(\''+p.userId+'\');return false">'+who+'</a>'; }
@@ -1368,7 +1376,13 @@ async function loadPayments(){
       else if(p.platform==='apple'){ badge='<span class="badge b-basic">Apple</span>'; }
       else if(p.platform==='google'){ badge='<span class="badge b-basic">Google</span>'; }
       else { badge='<span class="badge b-exp">вручную</span>'; }
-      var sum=(p.isStore && p.environment!=='sandbox')?money(p.priceUsd):'—';
+      // Не в долларах — сумма в валюте оплаты (08.12.2026; раньше стояло $0).
+      var sum='—';
+      if(p.isStore && p.environment!=='sandbox'){
+        if(p.priceCurrency && p.priceCurrency!=='USD' && p.priceAmount!=null) sum=moneyCur(p.priceAmount,p.priceCurrency);
+        else if(p.priceUsd || p.priceCurrency==='USD') sum=money(p.priceUsd);
+        else sum='<span class="muted" title="Сумма не записана: покупка до 08.12.2026 не в долларах">сумма неизвестна</span>';
+      }
       var item=esc(p.itemLabel)+(p.itemId?(' · '+esc(p.itemId)):'');
       var st=PAY_STATUS[p.status]||p.status||'';
       return '<div class="trow"><span class="tn">'+who+' · '+item+(st?' · <span class="muted">'+esc(st)+'</span>':'')+'</span>'+
