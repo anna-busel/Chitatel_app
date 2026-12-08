@@ -172,8 +172,8 @@ let envFallbackWarned = false;
  * (INVALID_ENVIRONMENT) — и на живой покупке не сработала. При
  * APPLE_ENVIRONMENT=production sandbox-чек падает у production-верификатора
  * со status === 4 (INVALID_CHAIN): проверка ЦЕПОЧКИ СЕРТИФИКАТОВ идёт РАНЬШЕ
- * сверки окружения, до `status === 5` дело не доходит. Покупка отваливалась
- * с «Не удалось проверить покупку» (лог 17.08, status 4).
+ * сверки окружения, до `status === 5` дело не доходит. Покупка
+ * отваливалась с «Не удалось проверить покупку» (лог 17.08, status 4).
  *
  * Ломалось в ОБЕ стороны: с APPLE_ENVIRONMENT=sandbox ровно так же упали бы
  * реальные покупки после релиза. Поэтому ретраим на любой ошибке верификации.
@@ -223,6 +223,18 @@ async function verifySignedData(method, jws) {
 
 function verifyTransactionJWS(jws) {
   return verifySignedData('verifyAndDecodeTransaction', jws);
+}
+
+/**
+ * Сумма и валюта оплаты из транзакции магазина (08.12.2026). У Apple в JWS
+ * price в миллиединицах валюты + currency (ISO 4217). Нет цены или валюты →
+ * null (ничего не пишем, прежнее значение не затираем).
+ */
+function storePrice(tx) {
+  if (!tx || tx.price == null || !tx.currency) {return null;}
+  const amount = Number(tx.price) / 1000;
+  if (!Number.isFinite(amount)) {return null;}
+  return { amount: Math.round(amount * 100) / 100, currency: String(tx.currency).toUpperCase() };
 }
 
 /**
@@ -335,6 +347,7 @@ async function applyTransaction({
   const active = status === 'active';
 
   const priceUsd = await resolvePriceUsd(tx, mapped);
+  const paid = storePrice(tx);
 
   const purchase = await Purchase.findOneAndUpdate(
     { transactionId: originalTransactionId },
@@ -357,6 +370,7 @@ async function applyTransaction({
         expiresAt,
         status,
         ...(priceUsd != null ? { priceUsd } : {}),
+        ...(paid ? { priceAmount: paid.amount, priceCurrency: paid.currency } : {}),
       },
       $setOnInsert: {
         purchasedAt: tx.purchaseDate ? new Date(tx.purchaseDate) : new Date(),
@@ -612,4 +626,5 @@ module.exports = {
   verifyTransactionJWS,
   mapProduct,
   userIdFromAppAccountToken,
+  storePrice,
 };
