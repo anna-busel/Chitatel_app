@@ -117,8 +117,8 @@ const userSchema = new mongoose.Schema(
     // ключ здесь всегда идёт вместе с ключом в clubMonthsEntitled.
     // Пополняется: покупкой club.premium.* (applyTransaction), ручной выдачей в
     // админке (status=premium или «Тариф 2 на месяц»), позже — CRM.
-    // Ссылку на встречу клуба сервер отдаёт только тем, у кого месяц клуба есть в
-    // этом наборе (см. hasTier2ForClub в middleware/subscription.js).
+    // Ссылку на встречу клуба сервер отдаёт только тем, у кого месяц клуба
+    // есть в этом наборе (см. hasTier2ForClub в middleware/subscription.js).
     tier2MonthsEntitled: { type: [String], default: [] },
 
     // «Чат остаётся» (CRM-PLAN B4, 05.11.2026): ключи 'YYYY-M' клубов, чат
