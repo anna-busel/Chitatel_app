@@ -8,6 +8,7 @@ const { getNotif } = require('../services/notification-setting.service');
 const { scheduleMeetingReminders } = require('./meeting-reminders');
 const { sendDailyDigest } = require('../services/club-chat-push.service');
 const { sendQaDigest } = require('../services/qa-digest.service');
+const streakService = require('../services/streak.service');
 
 // Час дайджеста вопросов Анне по Москве (UPDATES-PLAN D6). Env
 // QA_DIGEST_HOUR_MSK (0..23), по умолчанию 10:00 — время ждёт подтверждения
@@ -187,6 +188,38 @@ function scheduleQaDigest() {
   logger.info(`Q&A digest cron scheduled: "${expr}" Europe/Moscow`);
 }
 
+/**
+ * Серия (UPDATES-PLAN I4, I5, 10.12.2026). Каждый час в :00 (UTC — у каждой
+ * участницы свой пояс, поэтому не раз в сутки по Москве):
+ * 1) ночной пересчёт — у кого прошла полночь, пропущенный день закрывается
+ *    заморозкой или серия сбрасывается (повторные запуски ничего не меняют);
+ * 2) вечерний пуш серии тем, у кого сейчас STREAK_PUSH_HOUR (20) по их поясу.
+ * Сначала пересчёт — чтобы не напомнить о серии, которая уже сгорела.
+ */
+async function runStreakHour(now = new Date()) {
+  try {
+    const r = await streakService.runNightly(now);
+    if (r.frozen || r.reset) {
+      logger.info('Streak nightly', r);
+    }
+  } catch (err) {
+    logger.error('Streak nightly cron error', { message: err.message });
+  }
+  try {
+    const p = await streakService.sendEveningPush(now);
+    if (p.sent) {
+      logger.info('Streak evening push', p);
+    }
+  } catch (err) {
+    logger.error('Streak push cron error', { message: err.message });
+  }
+}
+
+function scheduleStreak() {
+  cron.schedule('0 * * * *', () => { runStreakHour(); }, { timezone: 'UTC' });
+  logger.info(`Streak cron scheduled: "0 * * * *" UTC (push at ${streakService.streakPushHour()}:00 local)`);
+}
+
 const schedulePushJobs = async () => {
   // Напоминание записать цитату — из настройки БД (редактируется в админке).
   try {
@@ -224,9 +257,16 @@ const schedulePushJobs = async () => {
     logger.error('Q&A digest schedule error', { message: err.message });
   }
 
+  // Серия: ночной пересчёт и вечерний пуш (UPDATES-PLAN I4, I5).
+  try {
+    scheduleStreak();
+  } catch (err) {
+    logger.error('Streak schedule error', { message: err.message });
+  }
+
   logger.info(
     'Push cron scheduled (reminder + daily quote configurable; Europe/Moscow)'
   );
 };
 
-module.exports = { schedulePushJobs, reloadReminder, reloadDailyQuote, qaDigestHour };
+module.exports = { schedulePushJobs, reloadReminder, reloadDailyQuote, qaDigestHour, runStreakHour };
