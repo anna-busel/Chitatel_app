@@ -9,6 +9,7 @@ const { success } = require('../utils/response');
 const { AppError } = require('../middleware/error');
 const imageService = require('../services/image.service');
 const User = require('../models/User');
+const { isValidTimeZone } = require('../services/streak.service');
 
 const router = Router();
 
@@ -42,7 +43,10 @@ function forClient(user) {
       clubAll: !(user.pushSettings && user.pushSettings.clubAll === false),
       // friends (F3, 27.11.2026): нет поля → включено.
       friends: !(user.pushSettings && user.pushSettings.friends === false),
+      // streak (I5, 10.12.2026): нет поля → включено.
+      streak: !(user.pushSettings && user.pushSettings.streak === false),
     },
+    timezone: user.timezone || null,
     bio: user.bio || '',
     showCity: user.showCity === true,
   };
@@ -97,6 +101,9 @@ const updateSchema = z.object({
   bio: z.string().max(300, 'Описание — до 300 символов').trim().optional(),
   // 05.12.2026: показывать город в публичном профиле.
   showCity: z.boolean().optional(),
+  // I1 (10.12.2026): часовой пояс IANA для суток серии — приложение шлёт при
+  // входе и старте.
+  timezone: z.string().refine(isValidTimeZone, 'Неизвестный часовой пояс').optional(),
 });
 
 router.patch('/', validate(updateSchema), async (req, res, next) => {
@@ -113,6 +120,7 @@ router.patch('/', validate(updateSchema), async (req, res, next) => {
     }
     if (typeof req.body.bio === 'string') update.bio = req.body.bio;
     if (typeof req.body.showCity === 'boolean') update.showCity = req.body.showCity;
+    if (typeof req.body.timezone === 'string') update.timezone = req.body.timezone;
 
     if (Object.keys(update).length === 0) {
       throw new AppError('VALIDATION_ERROR', 'Нечего обновлять', 400);
@@ -242,6 +250,8 @@ const pushSettingsSchema = z.object({
   offers: z.boolean().optional(),
   // Заявки в друзья (F3, 27.11.2026).
   friends: z.boolean().optional(),
+  // Вечерний пуш серии (I5, 10.12.2026).
+  streak: z.boolean().optional(),
 });
 
 router.patch(

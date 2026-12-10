@@ -11,6 +11,8 @@ const Report = require('../models/Report');
 const Quote = require('../models/Quote');
 const Book = require('../models/Book');
 const { emitToUser } = require('../socket');
+const { listShelf } = require('../services/shelf.service');
+const { effectiveStreak } = require('../services/streak.service');
 
 /**
  * Блокировка участника участником + жалоба на пользователя (Фаза 6, A1).
@@ -82,6 +84,11 @@ router.get('/blocked', async (req, res, next) => {
  * служебный аккаунт (staffOnly) → 404. Отдаёт: имя, аватар, «о себе», число
  * друзей, статус дружбы со мной и публичные цитаты (без ИИ-анализа).
  * Полка, фото и серия добавятся с G, H, I.
+ *
+ * 10.12.2026 (G2, I): shelf — полка участницы (как GET /api/shelf, без
+ * убранных и снятых с публикации разборов), readCount — книг на полке
+ * «Прочитала», streakCurrent — серия на сейчас (пропуски без заморозки
+ * учтены, даже если ночной пересчёт ещё не прошёл). Фото ленты — с H.
  *
  * 05.12.2026 (вид профиля): joinedAt — дата регистрации («С нами с …»),
  * clubSince — первый месяц клуба «YYYY-MM» («В клубе с …», у Анны нет);
@@ -167,7 +174,8 @@ router.get('/:id/profile', async (req, res, next) => {
     const [me, target] = await Promise.all([
       User.findById(meId).select('blockedUsers').lean(),
       User.findById(targetId)
-        .select('name avatarUrl bio role isDeleted isBanned staffOnly blockedUsers createdAt clubMonthsEntitled city showCity')
+        .select('name avatarUrl bio role isDeleted isBanned staffOnly blockedUsers createdAt clubMonthsEntitled city showCity '
+          + 'streakCurrent streakBest streakFreezes streakLastDate timezone')
         .lean(),
     ]);
     const blockedEitherWay =
@@ -179,7 +187,7 @@ router.get('/:id/profile', async (req, res, next) => {
     }
 
     const isMe = targetId === meId;
-    const [friendsCount, pair, quotes] = await Promise.all([
+    const [friendsCount, pair, quotes, shelf] = await Promise.all([
       Friendship.countDocuments({
         status: 'accepted',
         $or: [{ requesterId: targetId }, { addresseeId: targetId }],
@@ -190,6 +198,7 @@ router.get('/:id/profile', async (req, res, next) => {
         .sort({ createdAt: -1 })
         .limit(QUOTES_LIMIT)
         .lean(),
+      listShelf(targetId),
     ]);
     const meBlocked = new Set(((me && me.blockedUsers) || []).map(String));
     const [preview, covers] = await Promise.all([
@@ -211,6 +220,9 @@ router.get('/:id/profile', async (req, res, next) => {
         friendsCount,
         friendsPreview: preview,
         friendship: isMe ? { status: 'me', requestId: null } : friendshipStatus(pair, meId),
+        readCount: shelf.filter((i) => i.status === 'read').length,
+        streakCurrent: effectiveStreak(target),
+        shelf,
         quotes: quotes.map((q) => ({
           id: String(q._id),
           text: q.text,
