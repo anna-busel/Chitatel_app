@@ -13,6 +13,11 @@ const svc = require('../services/pay.service');
  *   POST /api/pay/checkout              → { orderNum, next }
  *   GET  /api/pay/o/:num?k=             → счёт менеджера
  *   POST /api/pay/o/:num { k, method }  → { orderNum, next }
+ *
+ * E5 (10.12.2026), оплата с баланса — только после кода из письма (L7):
+ *   POST /api/pay/balance/code   { email } | { num, k }        → { sent, to, ttlMin }
+ *   POST /api/pay/balance/verify { email | num,k, code }      → { balanceToken, balance }
+ *   checkout и /o/:num принимают { useBalance: true, balanceToken }.
  */
 const router = express.Router();
 
@@ -30,10 +35,26 @@ const checkoutSchema = z.object({
   amount,
   promoCode: z.string().trim().max(30).optional().nullable(),
   gift: z.object({ email: email.optional().nullable(), name: z.string().max(120).optional().nullable() }).optional().nullable(),
-  method: z.string().max(20),
+  method: z.string().max(20).optional().nullable(),
   consent: z.boolean().optional(),
+  useBalance: z.boolean().optional(),
+  balanceToken: z.string().max(2000).optional().nullable(),
 }).strict();
-const invoiceSchema = z.object({ k: z.string().max(64), method: z.string().max(20) }).strict();
+const invoiceSchema = z.object({
+  k: z.string().max(64),
+  method: z.string().max(20).optional().nullable(),
+  useBalance: z.boolean().optional(),
+  balanceToken: z.string().max(2000).optional().nullable(),
+}).strict();
+const codeTarget = {
+  email: email.optional(),
+  num: z.union([z.number().int().positive(), z.string().regex(/^\d{1,10}$/)]).optional(),
+  k: z.string().max(64).optional(),
+};
+const codeSchema = z.object(codeTarget).strict()
+  .refine((b) => Boolean(b.email) !== Boolean(b.num), { message: 'Укажите почту' });
+const verifySchema = z.object({ ...codeTarget, code: z.string().trim().min(1, 'Введите код').max(10) }).strict()
+  .refine((b) => Boolean(b.email) !== Boolean(b.num), { message: 'Укажите почту' });
 
 const toNum = (v) => (v === undefined || v === null || v === '' ? null : Number(String(v).replace(',', '.')));
 
@@ -48,6 +69,22 @@ router.get('/o/:num', async (req, res, next) => {
 router.post('/o/:num', validate(invoiceSchema), async (req, res, next) => {
   try {
     return success(res, await svc.payInvoice(req.params.num, req.body));
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/balance/code', validate(codeSchema), async (req, res, next) => {
+  try {
+    return success(res, await svc.requestBalanceCode(req.body));
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/balance/verify', validate(verifySchema), async (req, res, next) => {
+  try {
+    return success(res, await svc.verifyBalanceCode(req.body));
   } catch (err) {
     return next(err);
   }

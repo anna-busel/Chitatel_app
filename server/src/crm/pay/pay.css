@@ -32,3 +32,8 @@ input:focus{outline:2px solid var(--accent);outline-offset:1px}
 .err{color:var(--err);margin:0}
 a{color:var(--accent)}
 footer p{margin:4px 0}
+.link{font:inherit;background:none;border:0;padding:0;color:var(--accent);text-decoration:underline;cursor:pointer;align-self:flex-start}
+#balSum{color:#1D5A35}
+#balOk p{margin:0 0 8px}
+.requisites{background:#F7F5F2;border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:6px}
+.req-text{white-space:pre-line;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;user-select:all;word-break:break-word}

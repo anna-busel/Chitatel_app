@@ -32,6 +32,7 @@
     <div class="sum">
       <span class="muted">Цена</span><span id="price"></span>
       <span class="muted discRow hidden">Скидка</span><span id="disc" class="discRow hidden"></span>
+      <span class="muted balRow hidden">С баланса</span><span id="balSum" class="balRow hidden"></span>
       <span class="total">К оплате</span><span id="total" class="total"></span>
     </div>
 
@@ -43,6 +44,27 @@
     <div class="field">
       <label for="cname">Имя <span class="muted">(необязательно)</span></label>
       <input id="cname" autocomplete="name">
+    </div>
+
+    <div id="balBox" class="notice hidden">
+      <div id="balAsk">
+        <p class="small">Есть деньги на балансе клуба? Пришлём код на почту, и после него покажем остаток.</p>
+        <button id="balSend" type="button" class="btn">Получить код на почту</button>
+      </div>
+      <div id="balCodeBox" class="field hidden">
+        <label for="balCode">Код из письма</label>
+        <span id="balTo" class="small muted"></span>
+        <div class="row">
+          <input id="balCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+          <button id="balCheck" type="button" class="btn">Подтвердить</button>
+        </div>
+        <button id="balResend" type="button" class="link small">Отправить код ещё раз</button>
+      </div>
+      <div id="balOk" class="hidden">
+        <p id="balText"></p>
+        <label class="check"><input id="balUse" type="checkbox" checked><span id="balUseText"></span></label>
+      </div>
+      <p id="balMsg" class="small err hidden" role="alert"></p>
     </div>
 
     <div id="giftBox">
