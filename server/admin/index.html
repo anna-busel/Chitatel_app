@@ -1365,7 +1365,7 @@ async function loadPayments(){
     if(!d.items.length){ el.innerHTML=head+'<div class="empty">Оплат нет</div>'; return; }
     var rows=d.items.map(function(p){
       // Имя → почта → «аккаунт удалён». Раньше в последнем случае стоял
-      // прочерк, и запись выглядела ничьей; теперь хотя бы виден id.
+      // прочерк, и запись выглядела ничейной; теперь хотя бы виден id.
       var who;
       if(p.userName||p.userEmail){ who=esc(p.userName||p.userEmail)+((p.userName&&p.userEmail)?' <span class="muted">'+esc(p.userEmail)+'</span>':''); }
       else if(p.userMissing){ who='<span class="muted">аккаунт удалён · '+esc(String(p.userId).slice(-6))+'</span>'; }
