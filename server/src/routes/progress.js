@@ -8,43 +8,15 @@ const { AppError } = require('../middleware/error');
 const Progress = require('../models/Progress');
 const Book = require('../models/Book');
 const Quote = require('../models/Quote');
+const logger = require('../config/logger');
+// «Дослушан» — общее правило для «Моего прогресса» и полки (G3), см. shelf.service.
+const { isBookCompleted, autoShelf } = require('../services/shelf.service');
+const streakService = require('../services/streak.service');
 
 const router = Router();
 
 // Все endpoints требуют авторизацию — прогресс привязан к юзеру.
 router.use(requireAuth);
-
-/**
- * Ключ ТЕКУЩЕГО месяца в формате Book.clubMonth ('2026-09'). UTC —
- * согласовано с monthBounds в admin-club.js (VPS живёт в UTC).
- */
-function currentClubMonthKey() {
-  const now = new Date();
-  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
-}
-
-/**
- * Считать ли разбор ДОСЛУШАННЫМ (01.09.2026).
- *
- * Общее правило: прослушаны все части. Для каталога верно — там разбор залит
- * целиком. Для клуба неверно: месяц идёт, части добавляются в течение месяца,
- * и человек, послушавший одно приветствие, получал «разбор дослушан» и +1 к
- * счётчику «дослушано» в профиле (симптом 01.09: «Грёзы об Эдеме» в
- * дослушанных после 8-минутного приветствия).
- *
- * Поэтому клубный разбор ТЕКУЩЕГО месяца дослушанным не считается никогда —
- * пока месяц не кончился, разбор не полон. Прошлые клубные месяцы и обычные
- * разборы считаются как раньше.
- */
-function isBookCompleted(book, listenedCount) {
-  if (!book) return false;
-  const totalParts = (book.parts || []).length;
-  if (totalParts === 0 || listenedCount < totalParts) return false;
-  if (book.isPartOfClub && book.clubMonth === currentClubMonthKey()) {
-    return false;
-  }
-  return true;
-}
 
 /**
  * GET /api/progress/stats
@@ -238,6 +210,17 @@ router.get('/:bookId', async (req, res, next) => {
  * - currentPartNumber (int, required) — номер текущей части (1-based)
  * - positionSeconds (int, required) — позиция в секундах в текущей части
  * - markPartCompleted (bool, optional) — пометить currentPartNumber как прослушанную
+ * - listenedSecondsSinceLast (number, optional; I2, 10.12.2026) — сколько
+ *   секунд реально играл плеер с прошлого сохранения (с повторами и
+ *   перемоткой назад). Сервер берёт не больше, чем реально прошло с прошлого
+ *   сохранения прогресса участницы (по любой книге; первого сохранения нет —
+ *   0), и прибавляет к сегодняшнему дню серии; ≥600 с за день → день засчитан.
+ *
+ * Полка (G3, 10.12.2026): первое сохранение по книге кладёт разбор в «Читаю»,
+ * последняя прослушанная часть (isBookCompleted) — в «Прочитала».
+ *
+ * Ответ: { progress, streak? } — streak только если прислан
+ * listenedSecondsSinceLast: { todayCounted, newlyCounted, current }.
  */
 const updateSchema = z.object({
   bookId: z.string().refine((s) => mongoose.Types.ObjectId.isValid(s), {
@@ -246,6 +229,7 @@ const updateSchema = z.object({
   currentPartNumber: z.number().int().min(1),
   positionSeconds: z.number().int().min(0),
   markPartCompleted: z.boolean().optional(),
+  listenedSecondsSinceLast: z.number().min(0).max(86400).optional(),
 });
 
 router.post('/', validate(updateSchema), async (req, res, next) => {
@@ -255,10 +239,13 @@ router.post('/', validate(updateSchema), async (req, res, next) => {
       currentPartNumber,
       positionSeconds,
       markPartCompleted,
+      listenedSecondsSinceLast,
     } = req.body;
+    const userId = req.user.userId;
+    const now = new Date();
 
     // Проверяем что книга существует и часть валидна.
-    const book = await Book.findById(bookId).select('parts').lean();
+    const book = await Book.findById(bookId).select('parts isPartOfClub clubMonth').lean();
     if (!book) {
       throw new AppError('BOOK_NOT_FOUND', 'Книга не найдена', 404);
     }
@@ -267,9 +254,24 @@ router.post('/', validate(updateSchema), async (req, res, next) => {
       throw new AppError('NOT_FOUND', 'Часть не найдена', 404);
     }
 
+    // I2: время прошлого сохранения по ЛЮБОЙ книге — потолок для
+    // listenedSecondsSinceLast. Старые клиенты поле не шлют — запроса нет.
+    let listenSeconds = 0;
+    if (listenedSecondsSinceLast > 0) {
+      const last = await Progress.findOne({ userId })
+        .sort({ lastListenedAt: -1 })
+        .select('lastListenedAt')
+        .lean();
+      listenSeconds = streakService.cappedListenSeconds(
+        listenedSecondsSinceLast,
+        last && last.lastListenedAt,
+        now
+      );
+    }
+
     // Получаем существующий прогресс (или null).
     const existing = await Progress.findOne({
-      userId: req.user.userId,
+      userId,
       bookId,
     });
 
@@ -308,13 +310,13 @@ router.post('/', validate(updateSchema), async (req, res, next) => {
     }
 
     const updated = await Progress.findOneAndUpdate(
-      { userId: req.user.userId, bookId },
+      { userId, bookId },
       {
         $set: {
           currentPartNumber,
           positionSeconds,
           listenedPartNumbers: Array.from(listenedSet).sort((a, b) => a - b),
-          lastListenedAt: new Date(),
+          lastListenedAt: now,
           [`maxPositionByPart.${partKey}`]: newMax,
         },
         $inc: { totalListenedSeconds: secondsDelta },
@@ -322,7 +324,33 @@ router.post('/', validate(updateSchema), async (req, res, next) => {
       { new: true, upsert: true, setDefaultsOnInsert: true }
     ).lean();
 
-    return success(res, { progress: updated });
+    // G3: полка. Первое сохранение по книге → «Читаю»; дослушала → «Прочитала».
+    // Переложенные/убранные участницей не трогаются (shelf.service.autoShelf).
+    const listenedCount = (updated.listenedPartNumbers || []).length;
+    if (markPartCompleted === true && isBookCompleted(book, listenedCount, now)) {
+      await autoShelf(userId, bookId, 'read');
+    } else if (!existing) {
+      await autoShelf(userId, bookId, 'reading');
+    }
+
+    // I2: прослушивание в серию. Ошибка серии не должна ронять сохранение прогресса.
+    let streak;
+    if (listenedSecondsSinceLast !== undefined) {
+      try {
+        const r = await streakService.addListening(userId, listenSeconds, now);
+        if (r) {
+          streak = {
+            todayCounted: r.todayCounted,
+            newlyCounted: r.newlyCounted,
+            current: r.streakCurrent,
+          };
+        }
+      } catch (err) {
+        logger.warn('Серия: прослушивание не учтено', { userId: String(userId), message: err.message });
+      }
+    }
+
+    return success(res, streak ? { progress: updated, streak } : { progress: updated });
   } catch (err) {
     return next(err);
   }
