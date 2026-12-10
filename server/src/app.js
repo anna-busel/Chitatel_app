@@ -35,6 +35,8 @@ const profileRoutes = require('./routes/profile');
 const purchaseEmailRoutes = require('./routes/purchase-email');
 const friendsRoutes = require('./routes/friends');
 const userRoutes = require('./routes/users');
+const shelfRoutes = require('./routes/shelf');
+const streakRoutes = require('./routes/streak');
 const notificationRoutes = require('./routes/notifications');
 const adminPushRoutes = require('./routes/admin-push');
 const adminUsersRoutes = require('./routes/admin-users');
@@ -110,6 +112,8 @@ app.post('/api/profile/purchase-email/confirm', passwordLimiter);
 app.post('/api/club/:clubMonthId/chat/image', uploadLimiter);
 app.post('/api/club/:clubMonthId/chat/voice', uploadLimiter);
 app.post('/api/profile/avatar', uploadLimiter);
+// Своя книга с фото на полку (UPDATES-PLAN G2) — тот же лимит загрузок.
+app.post('/api/shelf', uploadLimiter);
 // Жалобы: на сообщение чата и на пользователя — 10/мин.
 app.post('/api/club/chat/:messageId/report', reportLimiter);
 app.post('/api/users/:id/report', reportLimiter);
@@ -143,6 +147,10 @@ app.use('/api/friends', friendsRoutes);
 // Пользователи (Фаза 6, A1): блокировка участника участником, список
 // заблокированных, жалоба на пользователя. Apple Guideline 1.2 (UGC).
 app.use('/api/users', userRoutes);
+
+// Полка (UPDATES-PLAN G2) и серия (I3), 10.12.2026.
+app.use('/api/shelf', shelfRoutes);
+app.use('/api/streak', streakRoutes);
 
 // Push-уведомления (Фаза 6, 6.1): регистрация APNs-токена устройства.
 app.use('/api/notifications', notificationRoutes);
@@ -199,6 +207,9 @@ app.use('/api/crm', crmRouter);
 app.post('/api/pay/quote', reportLimiter);
 app.post('/api/pay/checkout', reportLimiter);
 app.post('/api/pay/o/:num', reportLimiter);
+// E5: код из письма для оплаты с баланса — тот же лимит.
+app.post('/api/pay/balance/code', reportLimiter);
+app.post('/api/pay/balance/verify', reportLimiter);
 app.use('/api/pay', payRouter);
 
 /* ------------------------------------------------------------------ *

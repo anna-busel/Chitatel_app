@@ -117,8 +117,8 @@ const userSchema = new mongoose.Schema(
     // ключ здесь всегда идёт вместе с ключом в clubMonthsEntitled.
     // Пополняется: покупкой club.premium.* (applyTransaction), ручной выдачей в
     // админке (status=premium или «Тариф 2 на месяц»), позже — CRM.
-    // Ссылку на встречу клуба сервер отдаёт только тем, у кого месяц клуба
-    // есть в этом наборе (см. hasTier2ForClub в middleware/subscription.js).
+    // Ссылку на встречу клуба сервер отдаёт только тем, у кого месяц клуба есть в
+    // этом наборе (см. hasTier2ForClub в middleware/subscription.js).
     tier2MonthsEntitled: { type: [String], default: [] },
 
     // «Чат остаётся» (CRM-PLAN B4, 05.11.2026): ключи 'YYYY-M' клубов, чат
@@ -175,7 +175,24 @@ const userSchema = new mongoose.Schema(
       offers: { type: Boolean, default: false },
       // Заявки в друзья и «приняла заявку» (UPDATES-PLAN F3, 27.11.2026).
       friends: { type: Boolean, default: true },
+      // Вечерний пуш серии (UPDATES-PLAN I5, 10.12.2026). Нет поля → включено.
+      streak: { type: Boolean, default: true },
     },
+
+    // Серия (UPDATES-PLAN I1, 10.12.2026), считает services/streak.service.js.
+    // streakCurrent — засчитанных дней подряд (дни, закрытые заморозкой, не
+    // прибавляют, но и не рвут); streakBest — рекорд; streakFreezes — 0..2;
+    // streakLastDate — последний закрытый день 'YYYY-MM-DD' (засчитан или
+    // заморожен) по поясу участницы; streakPushDate — день последнего
+    // вечернего пуша серии (защита от повтора).
+    streakCurrent: { type: Number, default: 0 },
+    streakBest: { type: Number, default: 0 },
+    streakFreezes: { type: Number, default: 0 },
+    streakLastDate: { type: String, default: null },
+    streakPushDate: { type: String, default: null },
+    // Часовой пояс IANA ('Europe/Moscow'), присылает приложение при входе и
+    // старте (PATCH /api/profile {timezone}). Нет → Europe/Moscow.
+    timezone: { type: String, default: null },
     surveyAnswers: mongoose.Schema.Types.Mixed,
     // Флаг прохождения персонализации (онбординг-опрос, задача 6.3). Ставится
     // true при завершении опроса ИЛИ при «Пропустить» — чтобы больше не
