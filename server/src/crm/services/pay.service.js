@@ -9,7 +9,10 @@ const User = require('../../models/User');
 const logger = require('../../config/logger');
 const { AppError } = require('../../middleware/error');
 const access = require('./access.service');
-const { checkPromo, takePromo, releasePromo } = require('./order-actions.service');
+const {
+  checkPromo, takePromo, releasePromo, debitBalance, creditBalance, computeStatus, leftOf,
+} = require('./order-actions.service');
+const balanceAuth = require('./pay-balance.service');
 const { grantText, catalogCtx } = require('./products.service');
 const providers = require('./pay-providers');
 
@@ -20,11 +23,18 @@ const providers = require('./pay-providers');
  *   pay.chitatel.app/o/<num>?k=<key> — счёт, который выставил менеджер.
  *
  * Оплата создаёт заказ «Не оплачен» (источник «Сайт») и передаёт его
- * провайдеру (pay-providers.js). Пока провайдеры не подключены (E4, E6, E7),
- * заказ не создаётся: страница пишет, что оплата откроется позже.
+ * провайдеру (pay-providers.js). Пока ни один способ не подключён, заказ не
+ * создаётся: страница пишет, что оплата откроется позже. Перевод на карту (E7):
+ * заказ «Не оплачен», реквизиты на странице и письмом, платёж проводит менеджер.
  *
  * L9: на странице — ссылки на оферту и политику, контакты ИП, галочка
  * «согласна получать письма» (не отмечена заранее) → CrmClient.marketingOptIn.
+ *
+ * E5 (10.12.2026): оплата с баланса. Остаток виден и тратится только после
+ * кода из письма (L7, pay-balance.service). Хватает баланса — заказ сразу
+ * «Оплачен» и доступ открыт; не хватает — с баланса списывается всё, что
+ * есть, остаток — выбранным способом (карта/перевод). Только BYN; пополнение
+ * баланса и клубную карту с баланса не оплатить.
  */
 
 const bad = (message, status = 400) => new AppError('VALIDATION_ERROR', message, status);
@@ -48,6 +58,9 @@ const normEmail = (v) => String(v || '').trim().toLowerCase();
 const descLines = (d) => String(d || '').split('\n').map((s) => s.trim()).filter(Boolean);
 
 const isTopup = (p) => (p.grant || {}).type === 'deposit' && (p.price === null || p.price === undefined);
+const isDeposit = (p) => Boolean(p) && (p.grant || {}).type === 'deposit';
+/** С баланса: только BYN и не пополнение/клубная карта. */
+const balanceAllowed = (p, cur) => (cur || 'BYN') === 'BYN' && !isDeposit(p);
 const sellable = (p) => isTopup(p) || (p.price !== null && p.price !== undefined && p.price > 0);
 
 async function loadOnSale(slug) {
@@ -59,7 +72,7 @@ async function loadOnSale(slug) {
 }
 
 /** То, что видит клиентка. Никаких ID сторов, писем и внутренних заметок. */
-function publicView(p, ctx) {
+function publicView(p, ctx, methods = []) {
   return {
     slug: p.slug,
     name: p.name,
@@ -71,7 +84,8 @@ function publicView(p, ctx) {
     sellable: sellable(p),
     giftAllowed: (p.grant || {}).type !== 'deposit',
     inApp: !['none', 'tier2', 'deposit'].includes((p.grant || {}).type),
-    methods: providers.availableMethods(),
+    balanceAllowed: balanceAllowed(p, isTopup(p) ? 'BYN' : p.cur),
+    methods,
     legal: LEGAL,
   };
 }
@@ -79,7 +93,7 @@ function publicView(p, ctx) {
 /** GET /api/pay/:slug */
 async function pageData(slug) {
   const [p, ctx] = await Promise.all([loadOnSale(slug), catalogCtx()]);
-  return publicView(p, ctx);
+  return publicView(p, ctx, await providers.availableMethods());
 }
 
 function priceFor(p, amount) {
@@ -141,10 +155,14 @@ async function checkout(body, now = new Date()) {
   const email = normEmail(body.email);
   if (!EMAIL_RX.test(email)) {throw bad('Проверьте почту');}
   const method = String(body.method || '');
-  if (!providers.availableMethods().some((m) => m.id === method)) {
-    throw bad('Оплата на этой странице откроется в ближайшие дни. Пока напишите менеджеру — поможем оплатить.');
-  }
+  const methodOk = (await providers.availableMethods()).some((m) => m.id === method);
+  const useBalance = Boolean(body.useBalance);
+  if (!methodOk && !useBalance) {throw bad(NO_METHOD);}
   const { price, cur } = priceFor(p, body.amount);
+  if (useBalance) {
+    if (!balanceAllowed(p, cur)) {throw bad(isDeposit(p) ? 'Пополнение баланса нельзя оплатить с баланса' : 'С баланса можно оплатить только в BYN');}
+    if (balanceAuth.emailFromToken(body.balanceToken) !== email) {throw bad(CODE_AGAIN);}
+  }
 
   let promo = null;
   if (body.promoCode) {
@@ -164,6 +182,8 @@ async function checkout(body, now = new Date()) {
 
   const name = String(body.name || '').trim().slice(0, 120);
   const client = await clientForEmail(email, name);
+  const total = round2(price - discount);
+  const fromBalance = useBalance ? balancePart(client, total, methodOk) : 0;
   if (body.consent) {
     client.marketingOptIn = now;
     client.marketingOptOut = null;
@@ -177,13 +197,25 @@ async function checkout(body, now = new Date()) {
 
   if (promo) {await takePromo(promo.promo);}
   const num = await CrmCounter.nextOrderNum();
+  const orderId = new mongoose.Types.ObjectId();
   const history = [{ at: now, who: 'Сайт', text: `Заказ со страницы оплаты pay.chitatel.app/${p.slug}` }];
   if (promo) {history.push({ at: now, who: 'Сайт', text: `Применён промокод ${promo.code} (−${discount} ${cur})` });}
   if (gift.email) {history.push({ at: now, who: 'Сайт', text: `Подарок для ${gift.email}: доступ получит она` });}
+  const payments = [];
+  if (fromBalance > 0) {
+    try {
+      await debitBalance(client._id, fromBalance, { orderId, reason: `Оплата заказа №${num} на странице оплаты`, member: null });
+    } catch (err) {
+      if (promo) {await releasePromo(promo.code);}
+      throw err;
+    }
+    payments.push(balancePayment(fromBalance, now));
+    history.push({ at: now, who: 'Сайт', text: `Оплачено с баланса ${fromBalance} BYN (почта подтверждена кодом из письма)` });
+  }
   let order;
   try {
-    order = await CrmOrder.create({
-      _id: new mongoose.Types.ObjectId(),
+    const doc = {
+      _id: orderId,
       num,
       clientId: client._id,
       productId: p._id,
@@ -197,16 +229,110 @@ async function checkout(body, now = new Date()) {
       deadline: new Date(now.getTime() + DEADLINE_DAYS * 864e5),
       gift,
       payToken: crypto.randomBytes(18).toString('base64url'),
+      payments,
       history,
-    });
+    };
+    doc.status = computeStatus(doc);
+    order = await CrmOrder.create(doc);
   } catch (err) {
+    if (fromBalance > 0) {
+      await creditBalance(client._id, fromBalance, { orderId, reason: `Отмена заказа №${num}`, member: null });
+    }
     if (promo) {await releasePromo(promo.code);}
     throw err;
   }
-  await logEvent(client._id, order, `Заказ №${num} со страницы оплаты: ${p.name}, ${round2(price - discount)} ${cur}`);
+  await logEvent(client._id, order, `Заказ №${num} со страницы оплаты: ${p.name}, ${total} ${cur}`
+    + (fromBalance > 0 ? `, с баланса ${fromBalance} BYN` : ''));
 
-  const next = await providers.startPayment(order, method, { product: p, client });
+  const next = await finishPayment(order, { method, fromBalance, product: p, client, now });
   return { orderNum: num, next };
+}
+
+/* ------------------------------------------------------------------ *
+ *                     ОПЛАТА С БАЛАНСА (E5, L7)                       *
+ * ------------------------------------------------------------------ */
+
+const NO_METHOD = 'Оплата на этой странице откроется в ближайшие дни. Пока напишите менеджеру — поможем оплатить.';
+const CODE_AGAIN = 'Подтвердите почту кодом из письма ещё раз';
+
+const balancePayment = (amount, at) => ({
+  _id: new mongoose.Types.ObjectId(),
+  amount,
+  cur: 'BYN',
+  method: 'balance',
+  at,
+  pending: false,
+  account: null,
+  note: 'Страница оплаты',
+  extId: null,
+  by: null,
+});
+
+/**
+ * Сколько списать с баланса: всё, что нужно, или всё, что есть. Если
+ * баланса не хватает, остаток платится способом со страницы — без него
+ * списание не начинаем.
+ */
+function balancePart(client, need, methodOk) {
+  const have = round2(client && client.balance);
+  if (!(have > 0)) {throw bad('На балансе нет средств');}
+  const part = round2(Math.min(have, need));
+  if (part < need && !methodOk) {
+    throw bad(`На балансе ${have} BYN, не хватает ${round2(need - part)} BYN. ${NO_METHOD}`);
+  }
+  return part;
+}
+
+/**
+ * После записи платежа с баланса: всё оплачено — открыть доступ; иначе —
+ * начать оплату остатка у провайдера (он берёт leftOf(order)). Провайдер не
+ * ответил — вернуть списанное на баланс, заказ снова «Не оплачен».
+ */
+async function finishPayment(order, { method, fromBalance, product, client, now }) {
+  if (order.status === 'paid') {
+    await access.applyOrder(order, { who: 'Сайт' });
+    return { type: 'paid', text: `Оплачено с баланса: ${fromBalance} BYN. Доступ открыт, письмо придёт на почту.` };
+  }
+  let next;
+  try {
+    next = await providers.startPayment(order, method, { product, client, left: leftOf(order) });
+  } catch (err) {
+    if (fromBalance > 0) {
+      const pay = (order.payments || []).find((x) => x.method === 'balance' && x.note === 'Страница оплаты' && round2(x.amount) === fromBalance);
+      if (pay) {order.payments.splice(order.payments.indexOf(pay), 1);}
+      order.status = computeStatus(order);
+      order.history.push({ at: now, who: 'Сайт', text: `Оплата с баланса отменена: оплата остатка не началась. ${fromBalance} BYN вернулись на баланс` });
+      await order.save();
+      await creditBalance(order.clientId, fromBalance, { orderId: order._id, reason: `Возврат на баланс: заказ №${order.num} не оплачен`, member: null });
+    }
+    throw err;
+  }
+  // Рассрочка с доступом после первого платежа — откроется уже сейчас.
+  if (fromBalance > 0) {await access.applyOrder(order, { who: 'Сайт' });}
+  return next;
+}
+
+/** Куда слать код: почта со страницы или почта клиентки счёта. */
+async function codeEmail({ email, num, k }) {
+  if (num !== undefined && num !== null) {
+    const order = await loadInvoice(num, k);
+    const client = await CrmClient.findById(order.clientId).select('primaryEmail').lean();
+    if (!client || !client.primaryEmail) {throw bad('У этого счёта нет почты. Напишите менеджеру');}
+    return client.primaryEmail;
+  }
+  const e = normEmail(email);
+  if (!EMAIL_RX.test(e)) {throw bad('Проверьте почту');}
+  return e;
+}
+
+/** POST /api/pay/balance/code { email } | { num, k } → { sent, to, ttlMin } */
+async function requestBalanceCode(body) {
+  return balanceAuth.requestCode(await codeEmail(body));
+}
+
+/** POST /api/pay/balance/verify { email | num,k, code } → { balanceToken, balance } */
+async function verifyBalanceCode(body) {
+  return balanceAuth.verifyCode(await codeEmail(body), body.code);
 }
 
 /* ------------------------------------------------------------------ *
@@ -245,21 +371,45 @@ async function invoiceData(num, key) {
     cur: order.cur,
     state,
     deadline: order.deadline,
-    methods: state === 'open' ? providers.availableMethods() : [],
+    balanceAllowed: balanceAllowed(p, order.cur),
+    methods: state === 'open' ? await providers.availableMethods() : [],
     legal: LEGAL,
   };
 }
 
-/** POST /api/pay/o/:num { k, method } → { orderNum, next } */
-async function payInvoice(num, { k, method }) {
+/** POST /api/pay/o/:num { k, method, useBalance, balanceToken } → { orderNum, next } */
+async function payInvoice(num, { k, method, useBalance, balanceToken }, now = new Date()) {
   const order = await loadInvoice(num, k);
   if (!PAYABLE.includes(order.status)) {throw bad('Этот счёт уже оплачен или закрыт', 409);}
-  if (!providers.availableMethods().some((m) => m.id === method)) {
-    throw bad('Оплата на этой странице откроется в ближайшие дни. Пока напишите менеджеру — поможем оплатить.');
-  }
+  const methodOk = (await providers.availableMethods()).some((m) => m.id === method);
+  if (!methodOk && !useBalance) {throw bad(NO_METHOD);}
   const p = order.productId ? await CrmProduct.findById(order.productId).lean() : null;
   const client = await CrmClient.findById(order.clientId);
-  const next = await providers.startPayment(order, method, { product: p, client });
+  if (!useBalance) {
+    const next = await providers.startPayment(order, method, { product: p, client, left: leftOf(order) });
+    return { orderNum: order.num, next };
+  }
+
+  if (!balanceAllowed(p, order.cur)) {throw bad(isDeposit(p) ? 'Пополнение баланса нельзя оплатить с баланса' : 'С баланса можно оплатить только счёт в BYN');}
+  const email = balanceAuth.emailFromToken(balanceToken);
+  const own = client ? [client.primaryEmail, ...(client.emails || []).map((x) => x.email)].map(normEmail) : [];
+  if (!email || !own.includes(email)) {throw bad(CODE_AGAIN);}
+  const left = leftOf(order);
+  if (!(left > 0)) {throw bad('Вся сумма уже внесена, перевод ждёт подтверждения', 409);}
+  const fromBalance = balancePart(client, left, methodOk);
+
+  await debitBalance(client._id, fromBalance, { orderId: order._id, reason: `Оплата заказа №${order.num} на странице оплаты`, member: null });
+  order.payments.push(balancePayment(fromBalance, now));
+  order.history.push({ at: now, who: 'Сайт', text: `Оплачено с баланса ${fromBalance} BYN (почта подтверждена кодом из письма)` });
+  order.status = computeStatus(order);
+  try {
+    await order.save();
+  } catch (err) {
+    await creditBalance(client._id, fromBalance, { orderId: order._id, reason: `Отмена оплаты заказа №${order.num}`, member: null });
+    throw err;
+  }
+  await logEvent(client._id, order, `Заказ №${order.num}: оплачено с баланса ${fromBalance} BYN на странице оплаты`, 'balance');
+  const next = await finishPayment(order, { method, fromBalance, product: p, client, now });
   return { orderNum: order.num, next };
 }
 
@@ -284,4 +434,6 @@ module.exports = {
   invoiceData,
   payInvoice,
   payLinkFor,
+  requestBalanceCode,
+  verifyBalanceCode,
 };
