@@ -71,6 +71,15 @@ function pendingOf(order) {
   );
 }
 
+/** Сколько подтверждённо оплачено с баланса (BYN). */
+function balancePaidOf(order) {
+  return round2(
+    (order.payments || [])
+      .filter((p) => !p.pending && p.method === 'balance')
+      .reduce((t, p) => t + (Number(p.amount) || 0), 0)
+  );
+}
+
 /** Сколько ещё можно внести (без переводов, которые ждут подтверждения). */
 function leftOf(order) {
   return Math.max(0, round2(totalOf(order) - paidOf(order) - pendingOf(order)));
@@ -704,22 +713,32 @@ async function refundOrder(order, body, member) {
 
   const before = { status: order.status, granted: order.granted ? { ...(order.granted.toObject ? order.granted.toObject() : order.granted) } : null };
   const label = mode === 'balance' ? 'Перезачёт на баланс' : 'Возврат денег';
+  // E5: то, что было оплачено с баланса, при возврате деньгами возвращается
+  // на баланс (деньгами отдаём только то, что пришло картой или переводом).
+  const toBalance = mode === 'balance' ? amount : Math.min(amount, balancePaidOf(order));
   order.status = 'refund';
   order.refund = { amount, mode, reason, at: new Date(), by: member.id };
   pushHistory(order, member, `${label} ${fmtMoney(amount, order.cur)}: ${reason}`);
+  if (mode === 'money' && toBalance > 0) {
+    pushHistory(order, member,
+      `Из них ${fmtMoney(toBalance, 'BYN')} — на баланс: эта часть была оплачена с баланса`);
+  }
   // applyOrder снимает выданное и сохраняет заказ; если выдано не было — сохраняем сами.
   const result = await applyAccess(order, member);
   await order.save();
-  if (mode === 'balance') {
-    await creditBalance(idOf(order.clientId), amount, {
+  if (toBalance > 0) {
+    await creditBalance(idOf(order.clientId), toBalance, {
       orderId: order._id,
-      reason: `Перезачёт заказа №${order.num}: ${reason}`,
+      reason: mode === 'balance'
+        ? `Перезачёт заказа №${order.num}: ${reason}`
+        : `Возврат оплаты с баланса, заказ №${order.num}: ${reason}`,
       member,
     });
   }
   await logEvent(order.clientId, order, member,
-    `Заказ №${order.num}: ${label.toLowerCase()} ${fmtMoney(amount, order.cur)} · ${reason}`,
-    mode === 'balance' ? 'balance' : 'order');
+    `Заказ №${order.num}: ${label.toLowerCase()} ${fmtMoney(amount, order.cur)} · ${reason}`
+      + (mode === 'money' && toBalance > 0 ? ` (${fmtMoney(toBalance, 'BYN')} — на баланс)` : ''),
+    toBalance > 0 ? 'balance' : 'order');
   return { order, before, access: result };
 }
 
@@ -907,7 +926,10 @@ module.exports = {
   totalOf,
   paidOf,
   pendingOf,
+  balancePaidOf,
   leftOf,
+  debitBalance,
+  creditBalance,
   computeStatus,
   isStoreOrder,
   canEditItem,
