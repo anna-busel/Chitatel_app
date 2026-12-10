@@ -239,6 +239,60 @@ async function sendInvoice(order, url) {
   return send({ to: client.primaryEmail, subject: `Ссылка на оплату: заказ №${order.num}`, text, clientId: client._id, orderId: order._id, autoKey: 'invoice' });
 }
 
+/**
+ * Код из письма, чтобы увидеть и потратить баланс на странице оплаты (E5, L7).
+ * Письмо об операции — уходит и отписавшимся. Сам код в CrmSend не пишется.
+ */
+async function sendBalanceCode({ to, code, clientId, ttlMin }) {
+  const text = [
+    'Здравствуйте!',
+    '',
+    `Код для оплаты с баланса: ${code}`,
+    '',
+    `Введите его на странице оплаты. Код действует ${ttlMin} минут.`,
+    'Если вы не запрашивали код, просто не обращайте внимания на это письмо.',
+    '',
+    'Книжный клуб Анны Бусел',
+  ].join('\n');
+  return send({ to, subject: 'Код для оплаты с баланса', text, clientId, autoKey: 'balance_code' });
+}
+
+/** Письмо с реквизитами для перевода (E7). cards: [{ name, cur, details }]. */
+function buildTransferLetter({ order, client, product, cards, amount, cur }) {
+  const lines = [
+    client && client.name ? `Здравствуйте, ${client.name}!` : 'Здравствуйте!',
+    '',
+    `Заказ №${order.num}: ${product ? product.name : order.productTitle || 'заказ'}.`,
+    `К переводу: ${String(amount).replace('.', ',')} ${cur}.`,
+    '',
+  ];
+  (cards || []).forEach((c, i) => {
+    if (cards.length > 1) {lines.push(`${i + 1}. ${c.name}`);}
+    lines.push(String(c.details || '').trim(), '');
+  });
+  lines.push(
+    `После перевода пришлите скрин менеджеру: ${SUPPORT.manager}`,
+    'Она проведёт оплату, и доступ откроется.',
+    '',
+    'Книжный клуб Анны Бусел'
+  );
+  return { subject: `Реквизиты для оплаты: заказ №${order.num}`, text: lines.join('\n') };
+}
+
+/**
+ * Реквизиты для перевода на карту (E7) — письмом, те же, что на странице оплаты.
+ * Одно письмо на заказ: повторный выбор перевода не шлёт его снова.
+ */
+async function sendTransferDetails(order, { cards, amount, cur }) {
+  const was = await CrmSend.findOne({ orderId: order._id, autoKey: 'transfer', status: 'sent' }).select('_id').lean();
+  if (was) {return { status: 'already_sent' };}
+  const client = await CrmClient.findById(order.clientId).lean();
+  if (!client || !client.primaryEmail) {return { status: 'no_email' };}
+  const product = order.productId ? await CrmProduct.findById(order.productId).select('name').lean() : null;
+  const letter = buildTransferLetter({ order, client, product, cards, amount, cur });
+  return send({ to: client.primaryEmail, ...letter, clientId: client._id, orderId: order._id, autoKey: 'transfer' });
+}
+
 /** Только для тестов. */
 function _resetForTests() {
   transport = null;
@@ -257,5 +311,8 @@ module.exports = {
   buildPaidLetter,
   notifyPaid,
   sendInvoice,
+  sendBalanceCode,
+  buildTransferLetter,
+  sendTransferDetails,
   _resetForTests,
 };
