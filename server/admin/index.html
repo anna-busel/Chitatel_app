@@ -931,9 +931,9 @@ function renderBook(){
       '<div class="card" style="margin-top:10px">'+
         '<div class="fld"><label>Номер части</label><input id="pNum" type="number" min="1" value="'+nextPart+'"></div>'+
         '<div class="fld"><label>Название (необязательно)</label><input id="pTitle" placeholder="'+(isClub&&nextPart===1?'Приветствие от Анны':'Часть '+nextPart)+'"></div>'+
-        '<div class="fld"><label>Аудиофайл (mp3, m4a, aac, wav)</label><input id="pFile" type="file" accept="audio/*"></div>'+
+        '<div class="fld"><label>Аудиофайл (mp3, ogg, m4a, wav)</label><input id="pFile" type="file" accept="audio/*,.ogg,.oga,.opus"></div>'+
         '<button class="btn ghost" onclick="uploadAudio()">Загрузить часть</button>'+
-        '<div class="hint">Длительность считается автоматически на сервере (ffprobe). Повторная загрузка с тем же номером заменяет часть.'+
+        '<div class="hint">Длительность считается автоматически на сервере (ffprobe). Повторная загрузка с тем же номером заменяет часть. Ogg (голосовые и записи из Telegram) сервер переводит в mp3, это может занять минуту.'+
           (isClub?' В приложении части идут по номерам («Часть 1», «Часть 2»…), под номером — ваше название. Приветствие удобно загрузить первой частью и назвать «Приветствие от Анны», дальше — части разбора.':'')+'</div>'+
       '</div>';
   }
@@ -1365,7 +1365,7 @@ async function loadPayments(){
     if(!d.items.length){ el.innerHTML=head+'<div class="empty">Оплат нет</div>'; return; }
     var rows=d.items.map(function(p){
       // Имя → почта → «аккаунт удалён». Раньше в последнем случае стоял
-      // прочерк, и запись выглядела ничейной; теперь хотя бы виден id.
+      // прочерк, и запись выглядела ничьей; теперь хотя бы виден id.
       var who;
       if(p.userName||p.userEmail){ who=esc(p.userName||p.userEmail)+((p.userName&&p.userEmail)?' <span class="muted">'+esc(p.userEmail)+'</span>':''); }
       else if(p.userMissing){ who='<span class="muted">аккаунт удалён · '+esc(String(p.userId).slice(-6))+'</span>'; }
