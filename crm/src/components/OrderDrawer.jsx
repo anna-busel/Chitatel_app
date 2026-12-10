@@ -157,6 +157,10 @@ function Refund({ o, act }) {
   const [mode, setMode] = useState('money');
   const [amt, setAmt] = useState(String(o.paid || ''));
   const [reason, setReason] = useState('');
+  // E5: оплаченное с баланса при возврате деньгами уходит обратно на баланс.
+  const fromBalance = Math.round(o.payments
+    .filter((p) => p.method === 'balance' && !p.pending)
+    .reduce((t, p) => t + (Number(p.amount) || 0), 0) * 100) / 100;
 
   const doRefund = async () => {
     const amount = parseNum(amt);
@@ -184,6 +188,9 @@ function Refund({ o, act }) {
             <button className="btn-d" type="button" onClick={doRefund} style={{ minHeight: 38 }}>Оформить</button>
           </div>
           <span className="small muted">Доступ по заказу закроется. Перезачёт кладёт сумму на баланс клиентки (только BYN).</span>
+          {mode === 'money' && fromBalance > 0 && (
+            <span className="small muted">С баланса оплачено {money(fromBalance)}: эта часть вернётся на баланс, деньгами — только остальное.</span>
+          )}
         </>
       ) : (
         <span className="small muted">Возвраты оформляют владелец и администратор.</span>
