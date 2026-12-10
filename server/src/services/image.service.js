@@ -102,8 +102,8 @@ const MAX_FILE_SIZE_BYTES = 8 * 1024 * 1024;
 // зависит от exp) → ДРУГОЙ URL. Клиент (cached_network_image) видел каждый раз
 // новый URL и грузил картинку заново, кэш не попадал.
 //
-// С фиксированным exp (константа 2099) одна и та же картинка ВСЕГДА даёт один
-// и тот же URL (exp одинаковый → sig одинаковый → URL идентичный). Клиент
+// С фиксированным exp (константа 2099) одна и та же картинка ВСЕГДА даёт один и
+// тот же URL (exp одинаковый → sig одинаковый → URL идентичный). Клиент
 // кэширует её на диск и больше не качает — мгновенный показ, как в Telegram.
 //
 // Безопасность не страдает: защиту картинки даёт ПОДПИСЬ (sig) — без неё URL
@@ -149,6 +149,25 @@ function avatarsDir(userId) {
  */
 function relativeAvatarPath(userId, fileName) {
   return path.posix.join('avatars', String(userId), fileName);
+}
+
+/**
+ * Папка фото своих книг на полке (UPDATES-PLAN G2, 10.12.2026).
+ * Полный путь: <AUDIO_BASE_PATH>/shelf/<userId>/<file>. Своя папка на
+ * участницу — удаляется целиком вместе с аккаунтом (A4).
+ */
+function shelfDir(userId) {
+  return path.join(config.audio.basePath, 'shelf', String(userId));
+}
+
+/** Относительный путь фото полки от AUDIO_BASE_PATH: 'shelf/<userId>/<file>'. */
+function relativeShelfPath(userId, fileName) {
+  return path.posix.join('shelf', String(userId), fileName);
+}
+
+/** Абсолютный путь файла по относительному (от AUDIO_BASE_PATH). */
+function absoluteImagePath(relPath) {
+  return path.join(config.audio.basePath, relPath);
 }
 
 /**
@@ -213,6 +232,9 @@ module.exports = {
   relativeImagePath,
   avatarsDir,
   relativeAvatarPath,
+  shelfDir,
+  relativeShelfPath,
+  absoluteImagePath,
   generateImageFileName,
   generateImageSignedUrl,
   // verifySignedUrl переэкспортируем — routes/images.js использует ту же
