@@ -129,3 +129,10 @@ export const orderPayLink = (id) => api(`/api/crm/orders/${id}/pay-link`, { meth
 export const sendOrderPayLink = (id) => api(`/api/crm/orders/${id}/pay-link/send`, { method: 'POST', body: {} });
 /** → { mail: { status, text } } */
 export const resendPaidLetter = (id) => api(`/api/crm/orders/${id}/paid-letter`, { method: 'POST', body: {} });
+
+// --- настройки: переводы на карту (E7), курсы валют (E8) --------------------
+
+/** → { requireTransferConfirm, transferCards: [{ id, name, cur, details, active }], rates: { USD, RUB, EUR, GEL }, ratesUpdatedAt } */
+export const getSettings = () => api('/api/crm/settings');
+/** body: { requireTransferConfirm?, transferCards?, rates? } → то же */
+export const patchSettings = (body) => api('/api/crm/settings', { method: 'PATCH', body });

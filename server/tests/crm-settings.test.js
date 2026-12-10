@@ -14,8 +14,9 @@ afterEach(() => {
 describe('ensureCrmSettings', () => {
   test('создаёт документ только при отсутствии ($setOnInsert, upsert)', async () => {
     const spy = jest.spyOn(CrmSettings, 'findOneAndUpdate').mockReturnValue({
-      lean: () => Promise.resolve({ key: 'main', ...DEFAULTS }),
+      lean: () => Promise.resolve({ key: 'main', ...DEFAULTS, transferCardsSeeded: true }),
     });
+    const seed = jest.spyOn(CrmSettings, 'updateOne');
 
     const doc = await ensureCrmSettings();
 
@@ -25,6 +26,8 @@ describe('ensureCrmSettings', () => {
     expect(Object.keys(update)).toEqual(['$setOnInsert']);
     expect(opts).toMatchObject({ upsert: true });
     expect(doc.key).toBe('main');
+    // Карты уже засеяны — второй раз не дописываются.
+    expect(seed).not.toHaveBeenCalled();
   });
 
   test('начальные значения: подтверждение переводов выкл, карт нет, курсы не заданы', () => {
