@@ -14,6 +14,8 @@ const Progress = require('../models/Progress');
 const ChatReadState = require('../models/ChatReadState');
 const Friendship = require('../models/Friendship');
 const { deleteUserReviews } = require('../services/review.service');
+const { deleteUserShelf } = require('../services/shelf.service');
+const { deleteUserActivity } = require('../services/streak.service');
 
 const router = Router();
 
@@ -153,7 +155,8 @@ router.post('/logout', requireAuth, validate(logoutSchema), async (req, res, nex
  *    продолжаем: удаление не должно срываться из-за этого.
  * 2. Удаляем ПОЛНОСТЬЮ личный контент: цитаты (Quote), еженедельные ИИ-отчёты
  *    (WeeklyReport), прогресс прослушивания (Progress), отзывы на разборы
- *    (Review) с пересчётом рейтинга этих разборов (UPDATES-PLAN A4, R1).
+ *    (Review) с пересчётом рейтинга этих разборов (UPDATES-PLAN A4, R1),
+ *    полку (ShelfItem) с файлами фото и активность серии (DailyActivity) — A4, R4.
  * 3. Стираем PII в User: email, имя, аватар, пароль, push-токен, ответы опроса,
  *    страна/город, почта для рассылки, блок-лист, привязки Apple/Google, apple
  *    refresh token. Имя заменяем на «Удалённый аккаунт» — это же имя увидят
@@ -207,6 +210,9 @@ router.delete(
       await deleteUserReviews(userId);
       // A4 (30.11.2026): друзья и заявки — в обе стороны.
       await Friendship.deleteMany({ $or: [{ requesterId: userId }, { addresseeId: userId }] });
+      // A4 (10.12.2026, R4): полка с фото своих книг и дневная активность серии.
+      await deleteUserShelf(userId);
+      await deleteUserActivity(userId);
 
       // 3-6. Обезличиваем аккаунт и закрываем вход.
       await User.updateOne(
@@ -232,6 +238,12 @@ router.delete(
             aiConsent: false,
             blockedUsers: [],
             refreshTokens: [],
+            streakCurrent: 0,
+            streakBest: 0,
+            streakFreezes: 0,
+            streakLastDate: null,
+            streakPushDate: null,
+            timezone: null,
           },
           // $unset для уникальных полей: null в них нарушил бы sparse-индекс
           // при втором удалённом аккаунте.
