@@ -12,6 +12,7 @@ const imageService = require('../services/image.service');
 const shelfService = require('../services/shelf.service');
 const User = require('../models/User');
 const ShelfItem = require('../models/ShelfItem');
+const Book = require('../models/Book');
 
 /**
  * Полка (UPDATES-PLAN G2, 10.12.2026). Решение: «Читаю / Прочитала /
@@ -21,6 +22,8 @@ const ShelfItem = require('../models/ShelfItem');
  *   GET    /api/shelf          — моя полка
  *   POST   /api/shelf          — своя книга (multipart: title, author?, status,
  *                                photo? — JPEG/PNG/WEBP/HEIC до 8 МБ, image.service)
+ *   POST   /api/shelf/books    — {bookId, status} — разбор из каталога приложения
+ *                                (13.12: выбор «из разборов приложения», решение Гиорги)
  *   PATCH  /api/shelf/:id      — {status} — переложить на другую полку
  *   DELETE /api/shelf/:id      — убрать с полки
  *
@@ -126,6 +129,52 @@ router.post('/', uploadPhoto, validate(createSchema), async (req, res, next) => 
       item.toObject ? item.toObject() : item,
     ]);
     return success(res, { item: serialized }, 201);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// 13.12.2026: разбор из каталога на полку вручную. Своего контента здесь нет —
+// правила сообщества не нужны. Если разбор уже на полке — перекладываем; если
+// участница его раньше убрала (removedAt) — возвращаем. Запись становится
+// 'manual', автодобавление её больше не трогает.
+const addBookSchema = z.object({
+  bookId: z.string().trim().min(1, 'Выберите разбор'),
+  status: z.enum(STATUSES, { errorMap: () => ({ message: 'Выберите полку' }) }),
+});
+
+router.post('/books', validate(addBookSchema), async (req, res, next) => {
+  try {
+    const userId = req.user.userId;
+    const { bookId, status } = req.body;
+    if (!mongoose.Types.ObjectId.isValid(bookId)) {
+      throw new AppError('NOT_FOUND', 'Разбор не найден', 404);
+    }
+    const book = await Book.findOne({ _id: bookId, isPublished: true }).select('_id').lean();
+    if (!book) {
+      throw new AppError('NOT_FOUND', 'Разбор не найден', 404);
+    }
+    let item;
+    try {
+      item = await ShelfItem.findOneAndUpdate(
+        { userId, bookId: book._id },
+        {
+          $set: { status, source: 'manual', removedAt: null },
+          $setOnInsert: { userId, bookId: book._id },
+        },
+        { upsert: true, new: true }
+      ).lean();
+    } catch (err) {
+      if (!(err && err.code === 11000)) {throw err;}
+      // Параллельный запрос успел создать запись — обновляем её.
+      item = await ShelfItem.findOneAndUpdate(
+        { userId, bookId: book._id },
+        { $set: { status, source: 'manual', removedAt: null } },
+        { new: true }
+      ).lean();
+    }
+    const [serialized] = await shelfService.serializeShelf([item]);
+    return success(res, { item: serialized || null }, 201);
   } catch (err) {
     return next(err);
   }
