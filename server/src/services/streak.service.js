@@ -1,15 +1,20 @@
+const fs = require('fs');
 const logger = require('../config/logger');
 const User = require('../models/User');
 const DailyActivity = require('../models/DailyActivity');
 const pushService = require('./push.service');
+const imageService = require('./image.service');
 
 /**
  * Серия (streak) — UPDATES-PLAN I1–I5, 10.12.2026.
  *
  * День засчитывается одной функцией markDay(userId, reason):
- * - 'listen' — ≥10 минут реального прослушивания за день (I2, addListening);
- * - 'read'   — «Сегодня читала» с числом страниц (I3, recordRead);
- * - 'post'   — фото в ленте (H7, подключится с лентой R5).
+ * - 'photo'  — фото книги за день (I7, recordPhoto; одно фото в день);
+ * - 'read'   — «Сегодня читала», страницы по желанию (I3, recordRead);
+ * - 'post'   — фото в ленте (H7, подключится с лентой R4.5).
+ * 13.12 (Анна, I7): прослушивание день больше НЕ засчитывает, чтобы в серии
+ * могли участвовать все, и без подписки. Минуты прослушивания (I2,
+ * addListening) копятся и показываются на экране серии.
  *
  * Сутки — по часовому поясу участницы (User.timezone, нет → Europe/Moscow).
  * В User хранится итог: streakCurrent (засчитанных дней подряд), streakBest,
@@ -31,7 +36,6 @@ const pushService = require('./push.service');
  */
 
 const DEFAULT_TZ = 'Europe/Moscow';
-const LISTEN_THRESHOLD_SECONDS = 600;
 const FREEZE_EVERY = 7;
 const FREEZES_MAX = 2;
 const HISTORY_DAYS = 30;
@@ -295,30 +299,65 @@ async function markDay(userId, reason, { now = new Date(), user = null } = {}) {
 }
 
 /**
- * I2: прибавить реальное время прослушивания к сегодняшнему дню; на пороге
- * 600 с — засчитать день. seconds уже ограничены в routes/progress.js.
+ * I2: прибавить реальное время прослушивания к сегодняшнему дню. С 13.12
+ * (I7) день этим не засчитывается — только минуты для экрана серии.
+ * seconds уже ограничены в routes/progress.js.
  */
 async function addListening(userId, seconds, now = new Date()) {
   const u = await User.findById(userId).select(USER_FIELDS).lean();
   if (!u || u.isDeleted) {return null;}
   const today = localDate(now, tzOf(u));
   const day = await upsertDay(userId, today, seconds > 0 ? { $inc: { listenedSeconds: seconds } } : {});
-  if (day && day.counted) {
-    return { newlyCounted: false, todayCounted: true, today, ...stateOf(u), freezeEarned: false };
-  }
-  if (day && day.listenedSeconds >= LISTEN_THRESHOLD_SECONDS) {
-    return markDay(userId, 'listen', { now, user: u });
-  }
-  return { newlyCounted: false, todayCounted: false, today, ...settleState(stateOf(u), today).state, freezeEarned: false };
+  const st = settleState(stateOf(u), today).state;
+  return { newlyCounted: false, todayCounted: !!(day && day.counted), today, ...st, freezeEarned: false };
 }
 
-/** I3: «Сегодня читала» — прибавить страницы и засчитать день. */
-async function recordRead(userId, pages, now = new Date()) {
+/** I3: «Сегодня читала» — страницы по желанию (0 — без страниц), засчитать день. */
+async function recordRead(userId, pages = 0, now = new Date()) {
   const u = await User.findById(userId).select(USER_FIELDS).lean();
   if (!u || u.isDeleted) {return null;}
   const today = localDate(now, tzOf(u));
-  await upsertDay(userId, today, { $inc: { readPages: pages } });
+  const p = Math.max(0, Math.floor(Number(pages) || 0));
+  await upsertDay(userId, today, p > 0 ? { $inc: { readPages: p } } : {});
   return markDay(userId, 'read', { now, user: u });
+}
+
+/** Удалить файл фото дня; отсутствие файла — не ошибка. */
+async function removeDayPhoto(relPath) {
+  if (!relPath) {return;}
+  try {
+    await fs.promises.unlink(imageService.absoluteImagePath(relPath));
+  } catch (_e) {
+    // файла уже нет
+  }
+}
+
+/**
+ * I7: фото книги за сегодня. Одно фото в день: новое заменяет прежнее (старый
+ * файл удаляется). Засчитывает день. relPath — уже сохранённый файл
+ * (routes/streak.js); если участницы нет, файл удаляется здесь.
+ */
+async function recordPhoto(userId, relPath, now = new Date()) {
+  const u = await User.findById(userId).select(USER_FIELDS).lean();
+  if (!u || u.isDeleted) {
+    await removeDayPhoto(relPath);
+    return null;
+  }
+  const today = localDate(now, tzOf(u));
+  await upsertDay(userId, today);
+  const before = await DailyActivity.findOneAndUpdate(
+    { userId, date: today },
+    { $set: { photoStoragePath: relPath } },
+    { new: false }
+  ).lean();
+  if (before && before.photoStoragePath && before.photoStoragePath !== relPath) {
+    await removeDayPhoto(before.photoStoragePath);
+  }
+  return markDay(userId, 'photo', { now, user: u });
+}
+
+function photoUrlOf(relPath) {
+  return relPath ? imageService.generateImageSignedUrl(relPath) : null;
 }
 
 /**
@@ -333,14 +372,19 @@ async function getStreak(userId, now = new Date()) {
   const { state } = await settleUser(u, now);
   const from = addDays(today, -(HISTORY_DAYS - 1));
   const rows = await DailyActivity.find({ userId, date: { $gte: from, $lte: today } })
-    .select('date counted freezeUsed listenedSeconds readPages')
+    .select('date counted freezeUsed listenedSeconds readPages photoStoragePath')
     .lean();
   const byDate = new Map(rows.map((r) => [r.date, r]));
   const days = [];
   for (let i = 0; i < HISTORY_DAYS; i += 1) {
     const date = addDays(from, i);
     const r = byDate.get(date);
-    days.push({ date, counted: !!(r && r.counted), freezeUsed: !!(r && r.freezeUsed) });
+    days.push({
+      date,
+      counted: !!(r && r.counted),
+      freezeUsed: !!(r && r.freezeUsed),
+      photo: !!(r && r.photoStoragePath),
+    });
   }
   const t = byDate.get(today);
   return {
@@ -353,7 +397,7 @@ async function getStreak(userId, now = new Date()) {
     timezone: tz,
     todayListenedSeconds: (t && t.listenedSeconds) || 0,
     todayReadPages: (t && t.readPages) || 0,
-    listenThresholdSeconds: LISTEN_THRESHOLD_SECONDS,
+    todayPhotoUrl: photoUrlOf(t && t.photoStoragePath),
     days,
   };
 }
@@ -395,7 +439,7 @@ function pluralDays(n) {
 }
 
 function streakPushText(n) {
-  return `Серия ${n} ${pluralDays(n)}. 10 минут, и она продолжится`;
+  return `Серия ${n} ${pluralDays(n)}. Отметьте сегодняшнее чтение, и она продолжится`;
 }
 
 const PUSH_USER_FIELDS = `${USER_FIELDS} devices pushToken pushSettings streakPushDate`;
@@ -463,14 +507,22 @@ async function sendEveningPush(now = new Date(), hour = streakPushHour()) {
   return { candidates: users.length, sent };
 }
 
-/** A4: удаление аккаунта — вся дневная активность. */
+/** A4: удаление аккаунта — вся дневная активность и фото дня. */
 async function deleteUserActivity(userId) {
+  const rows = await DailyActivity.find({ userId, photoStoragePath: { $ne: null } })
+    .select('photoStoragePath')
+    .lean();
+  await Promise.all(rows.map((r) => removeDayPhoto(r.photoStoragePath)));
+  try {
+    await fs.promises.rm(imageService.streakDir(userId), { recursive: true, force: true });
+  } catch (_e) {
+    // не критично
+  }
   await DailyActivity.deleteMany({ userId });
 }
 
 module.exports = {
   DEFAULT_TZ,
-  LISTEN_THRESHOLD_SECONDS,
   FREEZES_MAX,
   streakPushHour,
   isValidTimeZone,
@@ -486,6 +538,7 @@ module.exports = {
   markDay,
   addListening,
   recordRead,
+  recordPhoto,
   getStreak,
   runNightly,
   sendEveningPush,
