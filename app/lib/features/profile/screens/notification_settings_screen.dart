@@ -90,6 +90,13 @@ class NotificationSettingsScreen extends ConsumerWidget {
       title: 'Друзья',
       subtitle: 'Заявки в друзья и ответы на ваши заявки',
     ),
+    // Серия (I5, 13.12.2026): вечером, только если серия идёт, а сегодня
+    // чтение ещё не отмечено. Нет поля в профиле — включено.
+    _Setting(
+      key: 'streak',
+      title: 'Серия',
+      subtitle: 'Вечером, если серия идёт, а сегодня чтение ещё не отмечено',
+    ),
     _Setting(
       key: 'reminders',
       title: 'Напоминания',
