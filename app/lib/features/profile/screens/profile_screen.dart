@@ -13,6 +13,9 @@ import '../../auth/providers/auth_provider.dart';
 import '../providers/profile_provider.dart';
 import '../services/profile_service.dart';
 import '../../social/providers/friends_provider.dart';
+import '../../social/screens/friends_screen.dart' show SocialSectionLabel;
+import '../../shelf/providers/shelf_provider.dart';
+import '../../shelf/widgets/shelf_section.dart';
 
 /// Профиль (экран 4.27, задача 6.2).
 ///
@@ -25,7 +28,7 @@ import '../../social/providers/friends_provider.dart';
 ///   покупки, Уведомления, Сменить пароль, Привязать другую почту,
 ///   Заблокированные, Поддержка), тумблер «ИИ-анализ» с модалкой согласия
 ///   (4.42), выход и удаление аккаунта (4.34, Apple 5.1.1(v));
-/// - «о себе» и «Друзья» (F6). Полка и серия — с R4 (G4, I6).
+/// - «о себе» и «Друзья» (F6), полка (G4, 13.12.2026). Серия — с R4 (I6).
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
 
@@ -62,6 +65,7 @@ class _ProfileBody extends ConsumerWidget {
       color: AppColors.terracotta,
       onRefresh: () async {
         ref.read(friendsProvider.notifier).load();
+        ref.read(shelfProvider.notifier).load();
         await ref.read(profileProvider.notifier).load();
       },
       child: ListView(
@@ -95,6 +99,9 @@ class _ProfileBody extends ConsumerWidget {
           // как профиль видят другие участницы.
           _SocialRow(profile: profile),
           const SizedBox(height: 20),
+          // Полка (G4, 13.12.2026, макет «Профиль с полкой»).
+          const SocialSectionLabel('Полка'),
+          const _MyShelf(),
         ],
       ),
     );
@@ -666,5 +673,35 @@ class _SocialRowState extends ConsumerState<_SocialRow> {
     if (m10 == 1 && m100 != 11) return '$n заявка';
     if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return '$n заявки';
     return '$n заявок';
+  }
+}
+
+/// Своя полка на вкладке «Профиль»: загружается при первом показе, дальше
+/// обновляется после каждого действия (shelfProvider).
+class _MyShelf extends ConsumerStatefulWidget {
+  const _MyShelf();
+
+  @override
+  ConsumerState<_MyShelf> createState() => _MyShelfState();
+}
+
+class _MyShelfState extends ConsumerState<_MyShelf> {
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() => ref.read(shelfProvider.notifier).load());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(shelfProvider);
+    if (!s.loaded && !s.failed) return const ShelfLoading();
+    if (!s.loaded && s.failed) {
+      return Text(
+        'Не удалось загрузить полку. Потяните вниз, чтобы обновить',
+        style: AppTypography.caption.copyWith(color: AppColors.textSecondary),
+      );
+    }
+    return ShelfSection(items: s.items, editable: true);
   }
 }
