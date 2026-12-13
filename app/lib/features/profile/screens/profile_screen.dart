@@ -20,12 +20,12 @@ import '../../social/providers/friends_provider.dart';
 ///
 /// Состав:
 /// - шапка: аватар + имя + почта, тап → редактирование (4.46);
-/// - карточка подписки: статус и дата, тап → управление (4.33) либо paywall;
-/// - меню: Мой дневник, Мой прогресс, Мои покупки, Уведомления,
-///   Сменить пароль (P4, только вход по почте), Заблокированные (A1), Поддержка;
-/// - тумблер «ИИ-анализ» (4.27, под меню): включение показывает модалку
-///   согласия (4.42) — без явного согласия ни одна цитата не уходит в OpenAI;
-/// - выход и удаление аккаунта (4.34, Apple 5.1.1(v)).
+/// - шестерёнка справа вверху → «Настройки» (SettingsScreen ниже, F6,
+///   13.12.2026): карточка подписки, меню (Мой дневник, Мой прогресс, Мои
+///   покупки, Уведомления, Сменить пароль, Привязать другую почту,
+///   Заблокированные, Поддержка), тумблер «ИИ-анализ» с модалкой согласия
+///   (4.42), выход и удаление аккаунта (4.34, Apple 5.1.1(v));
+/// - «о себе» и «Друзья» (F6). Полка и серия — с R4 (G4, I6).
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
 
@@ -54,6 +54,94 @@ class ProfileScreen extends ConsumerWidget {
 
 class _ProfileBody extends ConsumerWidget {
   const _ProfileBody({required this.profile});
+  final UserProfile profile;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return RefreshIndicator(
+      color: AppColors.terracotta,
+      onRefresh: () async {
+        ref.read(friendsProvider.notifier).load();
+        await ref.read(profileProvider.notifier).load();
+      },
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.screenPadding,
+          16,
+          AppSpacing.screenPadding,
+          32,
+        ),
+        children: [
+          // F6 (13.12.2026): меню профиля — в «Настройках», шестерёнка справа.
+          Align(
+            alignment: Alignment.centerRight,
+            child: IconButton(
+              tooltip: 'Настройки',
+              icon: const Icon(
+                Icons.settings_outlined,
+                color: AppColors.textPrimary,
+              ),
+              onPressed: () => context.push(Routes.settings),
+            ),
+          ),
+          // — Шапка: аватар + имя —
+          _ProfileHeader(
+            profile: profile,
+            // 05.12.2026: шапка ведёт в «Мой профиль» (как его видят другие),
+            // редактирование — оттуда, кнопкой «Редактировать профиль».
+            onTap: () => context.push(Routes.userProfile(profile.id)),
+          ),
+          // F6 (30.11.2026): «о себе», друзья с заявками, «Мой профиль» —
+          // как профиль видят другие участницы.
+          _SocialRow(profile: profile),
+          const SizedBox(height: 20),
+        ],
+      ),
+    );
+  }
+}
+
+/// Настройки (F6, 13.12.2026). Всё, что раньше было меню на вкладке
+/// «Профиль»: подписка, дневник, прогресс, покупки, уведомления, пароль,
+/// вторая почта, заблокированные, поддержка, ИИ-анализ, выход и удаление
+/// аккаунта (Apple 5.1.1(v): удаление по-прежнему в два касания от профиля).
+class SettingsScreen extends ConsumerWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final profileAsync = ref.watch(profileProvider);
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        backgroundColor: AppColors.background,
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: AppColors.textPrimary),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        title: Text('Настройки', style: AppTypography.screenTitle),
+      ),
+      body: profileAsync.when(
+        loading: () => const Center(
+          child: CircularProgressIndicator(
+            color: AppColors.terracotta,
+            strokeWidth: 2.5,
+          ),
+        ),
+        error: (_, __) => ErrorView(
+          message: 'Не удалось загрузить профиль',
+          onRetry: () => ref.read(profileProvider.notifier).load(),
+        ),
+        data: (profile) => _SettingsBody(profile: profile),
+      ),
+    );
+  }
+}
+
+class _SettingsBody extends ConsumerWidget {
+  const _SettingsBody({required this.profile});
   final UserProfile profile;
 
   Future<void> _toggleAi(BuildContext context, WidgetRef ref, bool value) async {
@@ -120,32 +208,16 @@ class _ProfileBody extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return RefreshIndicator(
-      color: AppColors.terracotta,
-      onRefresh: () async {
-        ref.read(friendsProvider.notifier).load();
-        await ref.read(profileProvider.notifier).load();
-      },
+    return SafeArea(
+      top: false,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(
           AppSpacing.screenPadding,
-          16,
+          8,
           AppSpacing.screenPadding,
           32,
         ),
         children: [
-          // — Шапка: аватар + имя —
-          _ProfileHeader(
-            profile: profile,
-            // 05.12.2026: шапка ведёт в «Мой профиль» (как его видят другие),
-            // редактирование — оттуда, кнопкой «Редактировать профиль».
-            onTap: () => context.push(Routes.userProfile(profile.id)),
-          ),
-          // F6 (30.11.2026): «о себе», друзья с заявками, «Мой профиль» —
-          // как профиль видят другие участницы.
-          _SocialRow(profile: profile),
-          const SizedBox(height: 20),
-
           // — Подписка —
           // 17.10.2026: на Android карточку видят только те, кто в клубе
           // («Клуб — действует до …»); остальным предложить нечего.

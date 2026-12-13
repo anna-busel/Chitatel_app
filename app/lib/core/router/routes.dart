@@ -45,6 +45,10 @@ class Routes {
   /// «Привязать другую почту» (27.11.2026): подтверждение почты кодом.
   static const String purchaseEmail = '/purchase-email';
 
+  /// Настройки (F6, 13.12.2026): меню профиля, подписка, ИИ-анализ, выход и
+  /// удаление аккаунта переехали сюда из вкладки «Профиль» (шестерёнка).
+  static const String settings = '/settings';
+
   /// Друзья: заявки и список (F6, 30.11.2026).
   static const String friends = '/friends';
 
