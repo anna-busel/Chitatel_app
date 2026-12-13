@@ -40,11 +40,13 @@ import '../../features/profile/screens/my_purchases_screen.dart';
 import '../../features/profile/screens/my_progress_screen.dart';
 import '../../features/profile/screens/manage_sub_screen.dart';
 import '../../features/profile/screens/notification_settings_screen.dart';
+import '../../features/streak/screens/streak_screen.dart';
 import '../../features/profile/screens/support_screen.dart';
 import '../../features/profile/screens/blocked_users_screen.dart';
 import '../../features/profile/screens/delete_account_screen.dart';
 import '../../features/profile/screens/change_password_screen.dart';
 import '../../features/profile/screens/purchase_email_screen.dart';
+import '../../features/shelf/screens/add_shelf_book_screen.dart';
 import '../../features/social/screens/friends_screen.dart';
 import '../../features/social/screens/user_profile_screen.dart';
 import '../../features/social/providers/friends_provider.dart';
@@ -353,6 +355,20 @@ final routerProvider = Provider<GoRouter>((ref) {
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const SettingsScreen(),
       ),
+      // Добавить книгу на полку (G4, 13.12.2026).
+      GoRoute(
+        path: Routes.shelfAdd,
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => AddShelfBookScreen(
+          initialStatus: state.extra is String ? state.extra as String : null,
+        ),
+      ),
+      // Серия (I6, 13.12.2026).
+      GoRoute(
+        path: Routes.streak,
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const StreakScreen(),
+      ),
       // Заблокированные участницы (A1) — единственный способ снять блокировку.
       GoRoute(
         path: Routes.blockedUsers,
@@ -411,6 +427,8 @@ bool _authRequiresAccount(String location) {
     Routes.support,
     Routes.blockedUsers,
     Routes.settings,
+    Routes.shelfAdd,
+    Routes.streak,
     Routes.deleteAccount,
     Routes.changePassword,
     Routes.purchaseEmail,
