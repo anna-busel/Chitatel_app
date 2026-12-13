@@ -95,6 +95,19 @@ class ApiEndpoints {
   /// DELETE /api/friends/:userId — удалить из друзей / отозвать заявку.
   static String friendRemove(String userId) => '/friends/$userId';
 
+  /// Полка (G4, 13.12.2026): GET/POST /api/shelf (своя книга, multipart),
+  /// POST /api/shelf/books {bookId, status} — разбор из каталога,
+  /// PATCH/DELETE /api/shelf/:id.
+  static const String shelf = '/shelf';
+  static const String shelfBooks = '/shelf/books';
+  static String shelfItem(String id) => '/shelf/$id';
+
+  /// Серия (I6/I7, 13.12.2026): GET /api/streak, POST /api/streak/read
+  /// {pages?}, POST /api/streak/photo (multipart `photo`).
+  static const String streak = '/streak';
+  static const String streakRead = '/streak/read';
+  static const String streakPhoto = '/streak/photo';
+
   /// POST /api/reports — жалоба на контент (A1/A3, 05.11.2026).
   /// Body: { targetType: 'review' | 'profile', targetId, reason, comment? }.
   /// Ответ: { reported: true } или { reported: true, duplicate: true }.
