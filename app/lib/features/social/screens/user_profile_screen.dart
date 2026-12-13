@@ -10,6 +10,8 @@ import '../../../shared/widgets/book_cover_image.dart';
 import '../../../shared/widgets/fit_or_scroll.dart';
 import '../../../shared/widgets/report_sheet.dart';
 import '../../club/services/club_api_service.dart';
+import '../../shelf/providers/shelf_provider.dart';
+import '../../shelf/widgets/shelf_section.dart';
 import '../providers/friends_provider.dart';
 import '../services/social_service.dart';
 import 'friends_screen.dart';
@@ -61,6 +63,8 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
         _loading = false;
         _notFound = false;
       });
+      // Своя полка: экран добавления и шторка меняют общее состояние.
+      if (p.isMe) ref.read(shelfProvider.notifier).load();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -328,6 +332,24 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
           const SizedBox(height: 16),
           _actionButton(p),
           const SizedBox(height: 18),
+          // Полка (G4, 13.12.2026): своя — с добавлением и шторкой,
+          // чужая — просмотр и жалоба на фото.
+          const SocialSectionLabel('Полка'),
+          if (p.isMe)
+            ShelfSection(
+              items: ref.watch(shelfProvider).loaded
+                  ? ref.watch(shelfProvider).items
+                  : p.shelf,
+              editable: true,
+            )
+          else
+            ShelfSection(
+              items: p.shelf,
+              editable: false,
+              ownerId: p.id,
+              ownerName: p.name,
+            ),
+          const SizedBox(height: 18),
           SocialSectionLabel('Цитаты', key: _quotesKey),
           if (p.quotes.isEmpty)
             Text(
@@ -480,9 +502,17 @@ class ProfileHeaderBlock extends StatelessWidget {
                   ),
                   Expanded(
                     child: _Counter(
-                      value: p.quotes.length,
-                      label: _plural(p.quotes.length, 'цитата', 'цитаты', 'цитат'),
-                      onTap: onQuotesTap,
+                      value: p.readCount,
+                      label: 'прочитала',
+                    ),
+                  ),
+                  // F6: счётчики «Друзья · Прочитала · серия» (I6, 13.12.2026);
+                  // цитаты — своим разделом ниже.
+                  Expanded(
+                    child: _Counter(
+                      value: p.streakCurrent,
+                      label: _plural(p.streakCurrent, 'день серии', 'дня серии', 'дней серии'),
+                      onTap: p.isMe ? () => context.push(Routes.streak) : null,
                     ),
                   ),
                 ],
