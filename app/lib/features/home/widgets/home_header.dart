@@ -9,6 +9,7 @@ import '../../../core/constants/app_spacing.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../notifications/providers/notification_provider.dart';
 import '../../profile/providers/profile_provider.dart';
+import '../../streak/providers/streak_provider.dart';
 
 /// Шапка главного экрана.
 ///
@@ -20,6 +21,9 @@ import '../../profile/providers/profile_provider.dart';
 /// КОЛОКОЛЬЧИК (задача 6.1, заход 2): возвращён — ведёт на ленту 4.30,
 /// красная точка при непрочитанных. У гостя — прежний пустой балансир
 /// (логотип остаётся по центру).
+///
+/// ОГОНЁК СЕРИИ (I6, 13.12.2026): слева от колокольчика «🔥 N» → экран серии.
+/// Только с аккаунтом. Сегодня не отмечено — огонёк серый.
 class HomeHeader extends ConsumerWidget {
   const HomeHeader({super.key});
 
@@ -80,14 +84,74 @@ class HomeHeader extends ConsumerWidget {
           ),
 
           // Колокольчик (только для авторизованных) / балансир у гостя.
-          if (isAuthenticated)
-            const _NotificationBell()
-          else
+          if (isAuthenticated) ...[
+            const _StreakChip(),
+            const _NotificationBell(),
+          ] else
             const SizedBox(
               width: AppSpacing.minTapTarget,
               height: AppSpacing.minTapTarget,
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// «🔥 N» — серия дней чтения. Загружает серию при появлении Главной.
+class _StreakChip extends ConsumerStatefulWidget {
+  const _StreakChip();
+
+  @override
+  ConsumerState<_StreakChip> createState() => _StreakChipState();
+}
+
+class _StreakChipState extends ConsumerState<_StreakChip> {
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (mounted) ref.read(streakProvider.notifier).load();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final st = ref.watch(streakProvider);
+    final n = st.current;
+    final active = st.todayCounted;
+    return Semantics(
+      button: true,
+      label: active
+          ? 'Серия $n, сегодня отмечено'
+          : 'Серия $n, сегодня ещё не отмечено',
+      child: InkResponse(
+        onTap: () => context.push(Routes.streak),
+        radius: AppSpacing.minTapTarget / 2,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minWidth: AppSpacing.minTapTarget,
+            minHeight: AppSpacing.minTapTarget,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.local_fire_department,
+                size: 22,
+                color: active ? AppColors.terracotta : AppColors.textTertiary,
+              ),
+              const SizedBox(width: 2),
+              Text(
+                '$n',
+                style: AppTypography.bodyBold.copyWith(
+                  color: active ? AppColors.terracotta : AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
