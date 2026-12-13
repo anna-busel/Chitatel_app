@@ -347,6 +347,12 @@ final routerProvider = Provider<GoRouter>((ref) {
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const SupportScreen(),
       ),
+      // Настройки (F6, 13.12.2026): меню профиля из шестерёнки.
+      GoRoute(
+        path: Routes.settings,
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const SettingsScreen(),
+      ),
       // Заблокированные участницы (A1) — единственный способ снять блокировку.
       GoRoute(
         path: Routes.blockedUsers,
@@ -404,6 +410,7 @@ bool _authRequiresAccount(String location) {
     Routes.notificationSettings,
     Routes.support,
     Routes.blockedUsers,
+    Routes.settings,
     Routes.deleteAccount,
     Routes.changePassword,
     Routes.purchaseEmail,
