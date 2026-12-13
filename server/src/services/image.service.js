@@ -165,6 +165,19 @@ function relativeShelfPath(userId, fileName) {
   return path.posix.join('shelf', String(userId), fileName);
 }
 
+/**
+ * Папка фото дня серии (UPDATES-PLAN I7, 13.12.2026): <AUDIO_BASE_PATH>/streak/<userId>/.
+ * Удаляется целиком вместе с аккаунтом (A4).
+ */
+function streakDir(userId) {
+  return path.join(config.audio.basePath, 'streak', String(userId));
+}
+
+/** Относительный путь фото дня: 'streak/<userId>/<file>'. */
+function relativeStreakPath(userId, fileName) {
+  return path.posix.join('streak', String(userId), fileName);
+}
+
 /** Абсолютный путь файла по относительному (от AUDIO_BASE_PATH). */
 function absoluteImagePath(relPath) {
   return path.join(config.audio.basePath, relPath);
@@ -234,6 +247,8 @@ module.exports = {
   relativeAvatarPath,
   shelfDir,
   relativeShelfPath,
+  streakDir,
+  relativeStreakPath,
   absoluteImagePath,
   generateImageFileName,
   generateImageSignedUrl,
