@@ -13,6 +13,7 @@ import '../providers/diary_provider.dart';
 import '../widgets/quote_card.dart';
 import '../widgets/quote_sheet.dart';
 import '../../social/services/social_service.dart';
+import '../../streak/providers/streak_provider.dart';
 
 /// Дневник (MASTER 4.24).
 ///
@@ -40,6 +41,15 @@ class _DiaryScreenState extends ConsumerState<DiaryScreen> {
   // ~80 секунд опроса — обычно разбор готов за несколько секунд.
   static const int _maxAttempts = 20;
   static const Duration _interval = Duration(seconds: 4);
+
+  @override
+  void initState() {
+    super.initState();
+    // Общая серия для третьей цифры (I6, 13.12.2026).
+    Future.microtask(() {
+      if (mounted) ref.read(streakProvider.notifier).load();
+    });
+  }
 
   @override
   void dispose() {
@@ -222,13 +232,17 @@ class _DiaryScreenState extends ConsumerState<DiaryScreen> {
 }
 
 /// Статистика дневника: цитат · анализов · дней подряд.
-class _StatsRow extends StatelessWidget {
+/// Третья цифра — общая серия дней чтения с сервера (I6, 13.12.2026), а не
+/// прежние «дни подряд с цитатами»: чтобы в приложении не было двух разных
+/// серий. Нажатие — экран серии.
+class _StatsRow extends ConsumerWidget {
   const _StatsRow({required this.stats});
 
   final DiaryStats stats;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final streak = ref.watch(streakProvider).current;
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 16),
       decoration: BoxDecoration(
@@ -247,9 +261,9 @@ class _StatsRow extends StatelessWidget {
             label: plural(stats.analysesCount, 'анализ', 'анализа', 'анализов'),
           ),
           _StatItem(
-            value: '${stats.streakDays}',
-            label: plural(
-                stats.streakDays, 'день подряд', 'дня подряд', 'дней подряд'),
+            value: '$streak',
+            label: plural(streak, 'день серии', 'дня серии', 'дней серии'),
+            onTap: () => context.push(Routes.streak),
           ),
         ],
       ),
@@ -258,21 +272,29 @@ class _StatsRow extends StatelessWidget {
 }
 
 class _StatItem extends StatelessWidget {
-  const _StatItem({required this.value, required this.label});
+  const _StatItem({required this.value, required this.label, this.onTap});
 
   final String value;
   final String label;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
+    final column = Column(
+      children: [
+        Text(value, style: AppTypography.screenTitle),
+        const SizedBox(height: 2),
+        Text(label, style: AppTypography.small, textAlign: TextAlign.center),
+      ],
+    );
     return Expanded(
-      child: Column(
-        children: [
-          Text(value, style: AppTypography.screenTitle),
-          const SizedBox(height: 2),
-          Text(label, style: AppTypography.small),
-        ],
-      ),
+      child: onTap == null
+          ? column
+          : InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(8),
+              child: column,
+            ),
     );
   }
 }
