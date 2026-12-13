@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
+import '../../shelf/services/shelf_service.dart';
 
 /// Профили участниц и друзья (UPDATES-PLAN F4–F7, 30.11.2026).
 ///
@@ -101,6 +102,9 @@ class PublicProfile {
     this.clubSince,
     this.joinedAt,
     this.friendsPreview = const [],
+    this.shelf = const [],
+    this.readCount = 0,
+    this.streakCurrent = 0,
   });
 
   final String id;
@@ -125,6 +129,13 @@ class PublicProfile {
 
   /// До 3 друзей для строки под именем (сначала с фото).
   final List<SocialPerson> friendsPreview;
+
+  /// Полка (G4, 13.12.2026) и сколько книг на «Прочитала».
+  final List<ShelfItem> shelf;
+  final int readCount;
+
+  /// Серия дней чтения на сейчас (I6, 13.12.2026).
+  final int streakCurrent;
 
   factory PublicProfile.fromJson(Map<String, dynamic> json) {
     final friendship = (json['friendship'] is Map)
@@ -159,6 +170,13 @@ class PublicProfile {
           .whereType<Map>()
           .map((m) => SocialPerson.fromJson(m.cast<String, dynamic>()))
           .toList(),
+      shelf: ShelfItem.listFrom(json['shelf']),
+      readCount: (json['readCount'] is num)
+          ? (json['readCount'] as num).toInt()
+          : 0,
+      streakCurrent: (json['streakCurrent'] is num)
+          ? (json['streakCurrent'] as num).toInt()
+          : 0,
     );
   }
 
