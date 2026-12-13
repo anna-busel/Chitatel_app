@@ -49,6 +49,12 @@ class Routes {
   /// удаление аккаунта переехали сюда из вкладки «Профиль» (шестерёнка).
   static const String settings = '/settings';
 
+  /// «Добавить книгу» на полку (G4, 13.12.2026). В extra — открытая полка.
+  static const String shelfAdd = '/shelf/add';
+
+  /// Экран серии (I6, 13.12.2026): огонёк на Главной, счётчик в профиле.
+  static const String streak = '/streak';
+
   /// Друзья: заявки и список (F6, 30.11.2026).
   static const String friends = '/friends';
 
