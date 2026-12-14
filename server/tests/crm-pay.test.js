@@ -10,10 +10,15 @@ const CrmClient = require('../src/crm/models/CrmClient');
 const CrmCounter = require('../src/crm/models/CrmCounter');
 const CrmEvent = require('../src/crm/models/CrmEvent');
 const CrmPromo = require('../src/crm/models/CrmPromo');
+const CrmSettings = require('../src/crm/models/CrmSettings');
+const crmMail = require('../src/crm/services/crm-mail.service');
 const Book = require('../src/models/Book');
 const Package = require('../src/models/Package');
 const providers = require('../src/crm/services/pay-providers');
 const svc = require('../src/crm/services/pay.service');
+// 10.12 (E7): «Перевод» подключён, когда в настройках CRM есть включённая карта
+// с реквизитами. Исходные функции сохраняем, тесты ниже их подменяют.
+const TRANSFER = { start: providers.METHODS.transfer.start, configured: providers.METHODS.transfer.configured };
 const { errorHandler } = require('../src/middleware/error');
 
 const chain = (v) => {
@@ -23,6 +28,11 @@ const chain = (v) => {
   c.then = (res, rej) => Promise.resolve(v).then(res, rej);
   return c;
 };
+
+// Настройки CRM по умолчанию: карт нет — перевод не подключён.
+let SETTINGS = { key: 'main', transferCards: [] };
+const CARD_BYN = { name: 'МТБанк ··2310 · BYN', cur: 'BYN', details: 'МТБанк, карта 1111 2222 3333 2310', active: true };
+const CARD_USD = { name: 'Bank of Georgia ··7347 · USD', cur: 'USD', details: 'IBAN GE00TEST', active: true };
 
 const PRODUCT = {
   _id: '64a000000000000000000001',
@@ -56,11 +66,13 @@ beforeEach(() => {
   jest.spyOn(Book, 'find').mockReturnValue(chain([{ bookSlug: 'igrok', title: 'Игрок', appleProductId: 'book.igrok' }]));
   jest.spyOn(Package, 'find').mockReturnValue(chain([]));
   jest.spyOn(CrmEvent, 'create').mockResolvedValue({});
+  jest.spyOn(CrmSettings, 'findOne').mockImplementation(() => chain(SETTINGS));
 });
 afterEach(() => {
   jest.restoreAllMocks();
-  providers.METHODS.transfer.start = null;
-  providers.METHODS.transfer.configured = () => false;
+  providers.METHODS.transfer.start = TRANSFER.start;
+  providers.METHODS.transfer.configured = TRANSFER.configured;
+  SETTINGS = { key: 'main', transferCards: [] };
 });
 
 const call = async (method, p, body) => {
@@ -149,6 +161,54 @@ describe('оформление', () => {
     jest.spyOn(CrmProduct, 'findOne').mockReturnValue(chain(PRODUCT));
     const r = await call('POST', '/api/pay/checkout', { ...body, gift: { email: 'olga@mail.ru' } });
     expect(r.body.error.message).toMatch('совпадает');
+  });
+});
+
+describe('перевод на карту (E7)', () => {
+  test('без включённой карты способа «Перевод» на странице нет', async () => {
+    SETTINGS = { key: 'main', transferCards: [{ ...CARD_BYN, active: false }, { ...CARD_USD, details: '  ' }] };
+    jest.spyOn(CrmProduct, 'findOne').mockReturnValue(chain(PRODUCT));
+    const r = await call('GET', '/api/pay/razbor-igrok');
+    expect(r.body.data.methods).toEqual([]);
+  });
+
+  test('включённая карта с реквизитами — способ «Перевод» на странице', async () => {
+    SETTINGS = { key: 'main', transferCards: [CARD_BYN] };
+    jest.spyOn(CrmProduct, 'findOne').mockReturnValue(chain(PRODUCT));
+    const r = await call('GET', '/api/pay/razbor-igrok');
+    expect(r.body.data.methods.map((m) => m.id)).toEqual(['transfer']);
+    // Реквизиты на странице продукта не раскрываются — только после заказа.
+    expect(JSON.stringify(r.body.data)).not.toContain('2310');
+  });
+
+  test('реквизиты карты в валюте заказа, остаток к оплате, письмо с реквизитами', async () => {
+    SETTINGS = { key: 'main', transferCards: [CARD_BYN, CARD_USD] };
+    const mail = jest.spyOn(crmMail, 'sendTransferDetails').mockResolvedValue({ status: 'sent' });
+    const order = { num: 15101, cur: 'USD', price: 100, discount: 10, payments: [{ amount: 20, pending: false }, { amount: 50, pending: true }] };
+    const next = await TRANSFER.start(order);
+    expect(next).toMatchObject({ type: 'transfer', amount: 70, cur: 'USD', mail: 'sent' });
+    expect(next.cards).toEqual([{ name: CARD_USD.name, cur: 'USD', details: 'IBAN GE00TEST' }]);
+    expect(next.text).toContain('70 USD');
+    expect(mail).toHaveBeenCalledWith(order, expect.objectContaining({ amount: 70, cur: 'USD' }));
+  });
+
+  test('нет карты в валюте заказа — показываются остальные включённые', async () => {
+    SETTINGS = { key: 'main', transferCards: [CARD_BYN] };
+    jest.spyOn(crmMail, 'sendTransferDetails').mockResolvedValue({ status: 'sent' });
+    const next = await TRANSFER.start({ num: 1, cur: 'RUB', price: 3000, discount: 0, payments: [] });
+    expect(next.cards.map((c) => c.cur)).toEqual(['BYN']);
+  });
+
+  test('письмо не ушло — реквизиты на странице всё равно есть', async () => {
+    SETTINGS = { key: 'main', transferCards: [CARD_BYN] };
+    jest.spyOn(crmMail, 'sendTransferDetails').mockRejectedValue(new Error('smtp down'));
+    const next = await TRANSFER.start({ num: 2, cur: 'BYN', price: 120, discount: 0, payments: [] });
+    expect(next.mail).toBe('failed');
+    expect(next.cards).toHaveLength(1);
+  });
+
+  test('ни одной включённой карты — оформить перевод нельзя', async () => {
+    await expect(TRANSFER.start({ num: 3, cur: 'BYN', price: 120, payments: [] })).rejects.toMatchObject({ statusCode: 400 });
   });
 });
 
