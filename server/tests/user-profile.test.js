@@ -1,5 +1,6 @@
 /**
  * Профиль участницы (UPDATES-PLAN F5) и публичные цитаты (F4), 30.11.2026.
+ * 10.12.2026 (G2, I): в профиле полка, число прочитанных и серия на сейчас.
  */
 jest.mock('../src/config/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../src/models/User', () => ({ findById: jest.fn(), find: jest.fn(), updateOne: jest.fn() }));
@@ -21,6 +22,7 @@ jest.mock('../src/models/Quote', () => ({
   create: jest.fn(),
 }));
 jest.mock('../src/services/ai.service', () => ({ analyzeQuoteInBackground: jest.fn() }));
+jest.mock('../src/services/shelf.service', () => ({ listShelf: jest.fn() }));
 jest.mock('../src/middleware/auth', () => ({
   requireAuth: (req, _res, next) => {
     req.user = { userId: req.headers['x-test-user'] };
@@ -33,6 +35,7 @@ const User = require('../src/models/User');
 const Friendship = require('../src/models/Friendship');
 const Quote = require('../src/models/Quote');
 const Book = require('../src/models/Book');
+const { listShelf } = require('../src/services/shelf.service');
 const usersRoutes = require('../src/routes/users');
 const quotesRoutes = require('../src/routes/quotes');
 const { errorHandler } = require('../src/middleware/error');
@@ -77,6 +80,7 @@ beforeEach(() => {
   Friendship.find.mockImplementation(() => chain([]));
   User.find.mockImplementation(() => chain([]));
   Book.find.mockImplementation(() => chain([]));
+  listShelf.mockResolvedValue([]);
 });
 
 async function call(method, path, me, body) {
@@ -205,4 +209,29 @@ test('05.12: город в профиле только при showCity', async (
   users[B].showCity = true;
   p = (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
   expect(p.city).toBe('Тбилиси');
+});
+
+test('10.12: полка, число «Прочитала» и серия в профиле', async () => {
+  const shelf = [
+    { id: 's1', status: 'read', title: 'Анна Каренина' },
+    { id: 's2', status: 'reading', title: 'Игрок' },
+    { id: 's3', status: 'read', title: 'Идиот' },
+  ];
+  listShelf.mockResolvedValue(shelf);
+  const p = (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
+  expect(listShelf).toHaveBeenCalledWith(B);
+  expect(p.shelf).toEqual(shelf);
+  expect(p.readCount).toBe(2);
+  expect(p.streakCurrent).toBe(0);
+});
+
+test('10.12: серия на сейчас — пропуск без заморозок обнуляет, даже если ночной пересчёт не прошёл', async () => {
+  const day = (n) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA', { timeZone: 'Europe/Moscow' });
+  Object.assign(users[B], { streakCurrent: 5, streakBest: 9, streakFreezes: 0, streakLastDate: day(-1) });
+  expect((await call('GET', `/api/users/${B}/profile`, A)).body.data.profile.streakCurrent).toBe(5);
+  Object.assign(users[B], { streakLastDate: day(-3) });
+  expect((await call('GET', `/api/users/${B}/profile`, A)).body.data.profile.streakCurrent).toBe(0);
+  // Две заморозки закрывают два пропущенных дня — серия держится.
+  Object.assign(users[B], { streakFreezes: 2 });
+  expect((await call('GET', `/api/users/${B}/profile`, A)).body.data.profile.streakCurrent).toBe(5);
 });

@@ -312,8 +312,8 @@ describe('маршруты: /api/admin/news с target, /api/profile/push-setting
     USERS[ME] = { _id: ME, role: 'user', pushSettings: { news: true } };
     const r = await call('GET', '/api/profile', { user: ME });
     expect(r.status).toBe(200);
-    // clubAll (15.11.2026) и friends (F3, 27.11.2026): нет поля → true.
-    expect(r.body.data.user.pushSettings).toEqual({ news: true, offers: false, clubAll: true, friends: true });
+    // clubAll (15.11.2026), friends (F3, 27.11.2026) и streak (I5, 10.12.2026): нет поля → true.
+    expect(r.body.data.user.pushSettings).toEqual({ news: true, offers: false, clubAll: true, friends: true, streak: true });
     expect(r.body.data.user.bio).toBe('');
   });
 
@@ -325,6 +325,16 @@ describe('маршруты: /api/admin/news с target, /api/profile/push-setting
     expect(r.status).toBe(200);
     const [, update] = USERS.__UserM.findByIdAndUpdate.mock.calls.pop();
     expect(update).toEqual({ $set: { 'pushSettings.clubAll': false } });
+  });
+
+  test('I5: PATCH push-settings { streak: false } выключает вечерний пуш серии', async () => {
+    const r = await call('PATCH', '/api/profile/push-settings', {
+      user: ME,
+      body: { streak: false },
+    });
+    expect(r.status).toBe(200);
+    const [, update] = USERS.__UserM.findByIdAndUpdate.mock.calls.pop();
+    expect(update).toEqual({ $set: { 'pushSettings.streak': false } });
   });
 
   test('K1: target book → bookSlug ищется, sendPurchase с bookId и androidBody', async () => {
