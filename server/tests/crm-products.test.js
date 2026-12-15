@@ -102,7 +102,8 @@ describe('нормализация формы', () => {
 
   test('срок: дата до конца дня, месяцы 1–60', () => {
     const t = svc.normalizeInput({ term: { mode: 'date', date: '2026-12-31' } }, ctx).term;
-    expect(t.date.toISOString()).toBe('2026-12-31T23:59:59.999Z');
+    // До конца дня по Москве (15.12.2026).
+    expect(t.date.toISOString()).toBe('2026-12-31T20:59:59.999Z');
     expect(() => svc.normalizeInput({ term: { mode: 'months', n: 0 } }, ctx)).toThrow('от 1 до 60');
   });
 
