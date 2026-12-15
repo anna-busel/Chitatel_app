@@ -3,6 +3,7 @@ const CrmOrder = require('../models/CrmOrder');
 const Book = require('../../models/Book');
 const Package = require('../../models/Package');
 const ClubMonth = require('../../models/ClubMonth');
+const { untilEndOfMskDay, mskYmd } = require('../../utils/msk');
 const { AppError } = require('../../middleware/error');
 const { normalizeMonthKey, parseMonthKey } = require('../../services/entitlement.service');
 
@@ -369,8 +370,8 @@ function normalizeInput(input, ctx) {
     if (mode === 'date') {
       const d = t.date ? new Date(t.date) : null;
       if (!d || Number.isNaN(d.getTime())) {throw bad('Срок: укажите дату');}
-      // До конца выбранного дня по UTC.
-      term.date = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 23, 59, 59, 999));
+      // До конца выбранного дня по Москве (15.12.2026; было по UTC).
+      term.date = untilEndOfMskDay(typeof t.date === 'string' ? t.date.slice(0, 10) : mskYmd(d));
     }
     if (mode === 'months') {
       const n = Number(t.n);
