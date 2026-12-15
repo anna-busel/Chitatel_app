@@ -9,6 +9,9 @@
  *   переводится ffmpeg в mp3; notify=true — пуш тем, кто видит клуб;
  *   чужой формат — 400;
  * - PATCH меняет название, DELETE убирает подкаст и файл.
+ * Отложенная публикация (PS, 16.12.2026): publishAt в будущем — подкаста нет
+ * в клубе и ссылки на аудио до этого времени, пуш ждёт cron; перенос и
+ * «Опубликовать сейчас».
  *
  * БД не нужна: модели подменены jest.mock, ffmpeg/ffprobe — mock execFile.
  */
@@ -134,7 +137,25 @@ function chain(value) {
   return q;
 }
 
+// Запланированный подкаст (UPDATES-PLAN PS) — добавляется в тестах PS.
+const P_SCHED = '64d000000000000000000003';
+let withScheduled = false;
+const scheduledPodcast = () => ({
+  _id: P_SCHED,
+  title: 'Через неделю',
+  audioFilename: 'club-podcasts/2026-12/sched.mp3',
+  duration: 600,
+  publishedAt: new Date(Date.now() + 7 * 24 * 3600 * 1000),
+  pushPending: true,
+});
+
 function clubPlain() {
+  const c = clubPlainBase();
+  if (withScheduled) {c.podcasts.push(scheduledPodcast());}
+  return c;
+}
+
+function clubPlainBase() {
   return {
     _id: CLUB,
     year: 2026,
@@ -195,6 +216,7 @@ afterAll((done) => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  withScheduled = false;
   clubDoc = makeClubDoc();
   User.findById.mockImplementation((id) => chain(USERS[String(id)] || null));
   ClubMonth.findById.mockImplementation((id) => {
@@ -341,5 +363,98 @@ describe('админка', () => {
     const r2 = await call('DELETE', `/api/admin/club/${CLUB}/podcasts/${P_OLD}`, ADMIN);
     expect(r2.status).toBe(200);
     expect(clubDoc.podcasts.map((p) => p._id)).toEqual([P_NEW]);
+  });
+});
+
+describe('отложенная публикация (PS)', () => {
+  const MSK_NEXT_WEEK = () => new Date(Date.now() + 7 * 24 * 3600 * 1000);
+
+  test('запланированного подкаста нет в клубе и нет ссылки на аудио', async () => {
+    withScheduled = true;
+    clubDoc = makeClubDoc();
+    const r = await call('GET', `/api/club/${CLUB}`, ME);
+    expect(r.status).toBe(200);
+    expect(r.body.data.club.podcasts.map((p) => p.id)).toEqual([P_NEW, P_OLD]);
+    const a = await call('GET', `/api/club/${CLUB}/podcasts/${P_SCHED}/audio`, ME);
+    expect(a.status).toBe(404);
+  });
+
+  test('загрузка с publishAt в будущем: время сохранено, пуша сейчас нет, pushPending', async () => {
+    const at = MSK_NEXT_WEEK();
+    at.setUTCHours(12, 0, 0, 0); // 15:00 МСК
+    const r = await call(
+      'POST',
+      `/api/admin/club/${CLUB}/podcasts`,
+      ADMIN,
+      audioForm('p.mp3', 'audio/mpeg', { title: 'Вперёд', notify: 'true', publishAt: at.toISOString() })
+    );
+    expect(r.status).toBe(200);
+    const added = clubDoc.podcasts[clubDoc.podcasts.length - 1];
+    expect(new Date(added.publishedAt).toISOString()).toBe(at.toISOString());
+    expect(added.pushPending).toBe(true);
+    await new Promise((res) => setImmediate(res));
+    expect(pushService.sendToUsers).not.toHaveBeenCalled();
+    const row = r.body.data.club.podcasts.find((p) => p.title === 'Вперёд');
+    expect(row).toEqual(expect.objectContaining({ scheduled: true, pushPending: true }));
+  });
+
+  test('несколько подкастов на разные даты', async () => {
+    const d1 = MSK_NEXT_WEEK();
+    const d2 = new Date(d1.getTime() + 24 * 3600 * 1000);
+    await call('POST', `/api/admin/club/${CLUB}/podcasts`, ADMIN,
+      audioForm('a.mp3', 'audio/mpeg', { title: 'Первый', publishAt: d1.toISOString() }));
+    await call('POST', `/api/admin/club/${CLUB}/podcasts`, ADMIN,
+      audioForm('b.mp3', 'audio/mpeg', { title: 'Второй', publishAt: d2.toISOString() }));
+    const planned = clubDoc.podcasts.filter((p) => new Date(p.publishedAt) > new Date());
+    expect(planned.map((p) => p.title)).toEqual(['Первый', 'Второй']);
+    expect(planned.every((p) => p.pushPending === false)).toBe(true);
+  });
+
+  test('время в прошлом — публикуется сразу с пушем; дальше 120 дней и мусор — 400', async () => {
+    const r1 = await call('POST', `/api/admin/club/${CLUB}/podcasts`, ADMIN,
+      audioForm('a.mp3', 'audio/mpeg', { title: 'Старое', notify: 'true', publishAt: '2020-01-01T12:00:00.000Z' }));
+    expect(r1.status).toBe(200);
+    const added = clubDoc.podcasts[clubDoc.podcasts.length - 1];
+    expect(new Date(added.publishedAt).getTime()).toBeLessThanOrEqual(Date.now());
+    expect(added.pushPending).toBe(false);
+    await new Promise((res) => setImmediate(res));
+    expect(pushService.sendToUsers).toHaveBeenCalledTimes(1);
+
+    const far = new Date(Date.now() + 200 * 24 * 3600 * 1000).toISOString();
+    const r2 = await call('POST', `/api/admin/club/${CLUB}/podcasts`, ADMIN,
+      audioForm('a.mp3', 'audio/mpeg', { title: 'Далеко', publishAt: far }));
+    expect(r2.status).toBe(400);
+    const r3 = await call('POST', `/api/admin/club/${CLUB}/podcasts`, ADMIN,
+      audioForm('a.mp3', 'audio/mpeg', { title: 'Мусор', publishAt: 'завтра' }));
+    expect(r3.status).toBe(400);
+  });
+
+  test('перенос времени и «Опубликовать сейчас» (пуш сразу)', async () => {
+    withScheduled = true;
+    clubDoc = makeClubDoc();
+    const later = new Date(Date.now() + 10 * 24 * 3600 * 1000);
+    const r1 = await call('PATCH', `/api/admin/club/${CLUB}/podcasts/${P_SCHED}`, ADMIN, { publishAt: later.toISOString() });
+    expect(r1.status).toBe(200);
+    const sched = clubDoc.podcasts.find((p) => p._id === P_SCHED);
+    expect(sched.publishedAt.toISOString()).toBe(later.toISOString());
+    expect(sched.pushPending).toBe(true);
+    expect(pushService.sendToUsers).not.toHaveBeenCalled();
+
+    const r2 = await call('PATCH', `/api/admin/club/${CLUB}/podcasts/${P_SCHED}`, ADMIN, { publishNow: true });
+    expect(r2.status).toBe(200);
+    expect(sched.publishedAt.getTime()).toBeLessThanOrEqual(Date.now());
+    expect(sched.pushPending).toBe(false);
+    expect(sched.pushSentAt).toBeInstanceOf(Date);
+    await new Promise((res) => setImmediate(res));
+    expect(pushService.sendToUsers).toHaveBeenCalledTimes(1);
+  });
+
+  test('у опубликованного время не меняется — 400; пустой PATCH — 400', async () => {
+    const r1 = await call('PATCH', `/api/admin/club/${CLUB}/podcasts/${P_OLD}`, ADMIN, {
+      publishAt: new Date(Date.now() + 86400000).toISOString(),
+    });
+    expect(r1.status).toBe(400);
+    const r2 = await call('PATCH', `/api/admin/club/${CLUB}/podcasts/${P_OLD}`, ADMIN, {});
+    expect(r2.status).toBe(400);
   });
 });
