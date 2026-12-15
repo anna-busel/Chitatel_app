@@ -149,7 +149,8 @@ describe('«Сегодня» (D7)', () => {
     const cond = CrmTask.find.mock.calls[0][0];
     expect(String(cond.assigneeId)).toBe(MANAGER.id);
     expect(cond.done).toEqual({ $ne: true });
-    expect(cond.due.$lte).toEqual(new Date(2026, 10, 19, 23, 59, 59, 999));
+    // Конец сегодняшнего дня по Москве (15.12.2026), не по поясу сервера.
+    expect(cond.due.$lte).toEqual(new Date('2026-11-19T20:59:59.999Z'));
     expect(d.tasks).toHaveLength(2);
     expect(d.tasks[0]).toMatchObject({ title: 'Позвонить про сезон', typeLabel: 'Позвонить', priorityLabel: 'Высокий', overdue: true, clientName: 'Ольга' });
     expect(d.tasks[1]).toMatchObject({ overdue: false, clientName: null });
