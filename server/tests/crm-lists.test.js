@@ -310,8 +310,9 @@ describe('Заказы: фильтры, вкладки, сумма', () => {
     expect(await orderList.buildBaseMatch({ manager: 'none' })).toEqual({ managerId: null });
     const m = await orderList.buildBaseMatch({ manager: OID(3), from: '2026-11-01', to: '2026-11-15', q: '#8921' });
     expect(String(m.$and[0].managerId)).toBe(OID(3));
-    expect(m.$and[1].createdAt.$gte).toEqual(new Date(2026, 10, 1));
-    expect(m.$and[1].createdAt.$lte).toEqual(new Date(2026, 10, 15, 23, 59, 59, 999));
+    // Сутки по Москве (15.12.2026), не по поясу сервера.
+    expect(m.$and[1].createdAt.$gte).toEqual(new Date('2026-10-31T21:00:00.000Z'));
+    expect(m.$and[1].createdAt.$lte).toEqual(new Date('2026-11-15T20:59:59.999Z'));
     expect(m.$and[2]).toEqual({ num: 8921 });
   });
 
