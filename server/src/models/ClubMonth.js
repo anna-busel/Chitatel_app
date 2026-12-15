@@ -57,7 +57,13 @@ const podcastSchema = new mongoose.Schema({
   title: { type: String, required: true, maxlength: 200 },
   audioFilename: { type: String, required: true },
   duration: { type: Number, default: 0 }, // секунды
+  // Момент, с которого подкаст виден участницам. В будущем — запланирован
+  // (UPDATES-PLAN PS, 16.12.2026): до этого времени его нет в клубе.
   publishedAt: { type: Date, default: Date.now },
+  // Пуш о запланированном подкасте ждёт момента публикации; pushSentAt —
+  // когда планировщик его отправил (jobs/podcast-publish.js).
+  pushPending: { type: Boolean, default: false },
+  pushSentAt: { type: Date, default: null },
 });
 
 const clubMonthSchema = new mongoose.Schema(

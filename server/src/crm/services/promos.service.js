@@ -1,6 +1,7 @@
 const CrmPromo = require('../models/CrmPromo');
 const CrmOrder = require('../models/CrmOrder');
 const { AppError } = require('../../middleware/error');
+const { untilEndOfMskDay } = require('../../utils/msk');
 
 /**
  * Промокоды и акции (CRM-PLAN E2, 01.12.2026): список, создание, правка
@@ -12,10 +13,12 @@ const bad = (message, status = 400) => new AppError('VALIDATION_ERROR', message,
 const CODE_RX = /^[A-Z0-9][A-Z0-9_-]{2,29}$/;
 const SCOPE_LABEL = { all: 'Все продукты', club: 'Клуб', content: 'Разборы и пакеты' };
 
+// «Действует до» — до конца дня по Москве (15.12.2026; было по UTC).
 const endOfDay = (v) => {
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) {throw bad('Срок: неверная дата');}
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 23, 59, 59, 999));
+  const s = typeof v === 'string' ? v.slice(0, 10) : v;
+  const d = untilEndOfMskDay(s);
+  if (!d) {throw bad('Срок: неверная дата');}
+  return d;
 };
 
 /** Состояние для подписи: on | off | expired | exhausted. */
