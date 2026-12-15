@@ -6,7 +6,7 @@ import {
   addOrderComment, addOrderPayment, applyOrderPromo, confirmOrderPayment, deleteOrderPayment, fakeOrder, getOrder,
   orderMeta, orderPayLink, patchOrder, refundOrder, resendPaidLetter, restoreOrder, sendOrderPayLink,
 } from '../api/crm';
-import { fmtD, money, orderStatus, pill } from '../utils';
+import { fmtD, isoDay, money, orderStatus, pill } from '../utils';
 
 /**
  * Карточка заказа — шторка (CRM-PLAN D5), как DO в прототипе
@@ -28,11 +28,8 @@ export function errText(err) {
 
 export const PAY_METHODS = [['transfer', 'Перевод на карту'], ['lava', 'lava.top'], ['bepaid', 'bePaid']];
 const parseNum = (v) => parseFloat(String(v || '').replace(/\s/g, '').replace(',', '.'));
-const dayInput = (d) => {
-  if (!d) return '';
-  const x = new Date(d);
-  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
-};
+// День срока оплаты по Москве (15.12.2026); сервер ставит конец этого дня МСК.
+const dayInput = (d) => (d ? isoDay(d) : '');
 
 function chipStyle(on) {
   return {
