@@ -14,6 +14,7 @@ const access = require('./access.service');
 const { can } = require('./permissions');
 const { getCrmSettings } = require('./settings.service');
 const { round2 } = require('./view.helpers');
+const { untilEndOfMskDay, mskDayEnd, mskYmd } = require('../../utils/msk');
 const { loadRefs, orderRow, METHOD_LABEL, STORE_SOURCES } = require('./order-view.service');
 const { memberNames, commentView } = require('./client-card.service');
 
@@ -620,14 +621,15 @@ async function editOrder(order, body, member) {
     lines.push(`Менеджер: ${m ? m.name : 'не назначен'}`);
   }
   if (body.deadline !== undefined) {
-    const d = body.deadline ? new Date(body.deadline) : null;
-    if (d && Number.isNaN(d.getTime())) {throw bad('Неверная дата срока оплаты');}
+    // 15.12.2026: дата без времени — до конца этого дня по Москве.
+    const d = body.deadline ? untilEndOfMskDay(body.deadline) : null;
+    if (body.deadline && !d) {throw bad('Неверная дата срока оплаты');}
     const prev = order.deadline ? new Date(order.deadline).getTime() : null;
     if ((d ? d.getTime() : null) !== prev) {
       before.deadline = order.deadline || null;
       order.deadline = d;
       after.deadline = d;
-      lines.push(d ? `Срок оплаты: ${d.toISOString().slice(0, 10)}` : 'Срок оплаты снят');
+      lines.push(d ? `Срок оплаты: ${mskYmd(d)}` : 'Срок оплаты снят');
     }
   }
 
@@ -823,7 +825,8 @@ async function createOrder(body, member, now = new Date()) {
   let deadline = null;
   if (mode === 'link') {
     const days = Math.max(1, Math.min(30, parseInt(body.days, 10) || 3));
-    deadline = new Date(now.getTime() + days * 864e5);
+    // До конца дня по Москве через N дней (15.12.2026: время команды — московское).
+    deadline = mskDayEnd(mskYmd(new Date(now.getTime() + days * 864e5)));
   }
 
   // Менеджер: по умолчанию тот, кто создаёт заказ
@@ -848,7 +851,7 @@ async function createOrder(body, member, now = new Date()) {
   const payments = [];
   if (promo) {history.push({ at: now, who, text: `Применён промокод ${promo.code} (−${fmtMoney(discount, cur)})` });}
   if (mode === 'link') {
-    history.push({ at: now, who, text: `Счёт по ссылке, срок оплаты ${deadline.toISOString().slice(0, 10)}` });
+    history.push({ at: now, who, text: `Счёт по ссылке, срок оплаты ${mskYmd(deadline)}` });
   }
   if (method) {
     const pay = {
