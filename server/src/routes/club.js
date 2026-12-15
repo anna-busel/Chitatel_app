@@ -474,7 +474,12 @@ router.get(
       const podcast = ((club && club.podcasts) || []).find(
         (p) => String(p._id) === String(req.params.podcastId)
       );
-      if (!podcast || !podcast.audioFilename) {
+      // Запланированный подкаст до времени публикации недоступен (PS).
+      if (
+        !podcast ||
+        !podcast.audioFilename ||
+        (podcast.publishedAt && new Date(podcast.publishedAt).getTime() > Date.now())
+      ) {
         throw new AppError('NOT_FOUND', 'Подкаст не найден', 404);
       }
       return success(res, {
