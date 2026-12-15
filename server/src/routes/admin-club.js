@@ -17,8 +17,7 @@ const ClubMonth = require('../models/ClubMonth');
 const logger = require('../config/logger');
 const { materialsForClubMonth } = require('../crm/services/access.service');
 const config = require('../config');
-const pushService = require('../services/push.service');
-const { findClubReaders } = require('../services/club-chat-push.service');
+const { notifyPodcast, isPodcastPublished } = require('../services/club-podcast.service');
 
 const execFileAsync = promisify(execFile);
 
@@ -100,13 +99,16 @@ function serializeClub(club, book) {
       zoomUrl: m.zoomUrl,
       reminderSentAt: m.reminderSentAt || null,
     })),
-    // Подкасты Анны (UPDATES-PLAN PD) — новые сверху.
+    // Подкасты Анны (UPDATES-PLAN PD) — новые сверху; запланированные
+    // (PS) помечены scheduled, pushPending — пуш уйдёт в момент публикации.
     podcasts: (club.podcasts || [])
       .map((p) => ({
         id: String(p._id),
         title: p.title,
         duration: p.duration || 0,
         publishedAt: p.publishedAt,
+        scheduled: !isPodcastPublished(p),
+        pushPending: Boolean(p.pushPending),
       }))
       .sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt)),
   };
@@ -474,36 +476,24 @@ async function probeSeconds(fullPath) {
   }
 }
 
-function podcastPushPayload(club, podcast) {
-  return {
-    title: 'Новый подкаст Анны',
-    body: podcast.title,
-    data: {
-      type: 'club_podcast',
-      clubMonthId: String(club._id),
-      podcastId: String(podcast._id),
-    },
-    threadId: `club-${String(club._id)}`,
-  };
-}
+// Запланировать можно не дальше чем на 120 дней вперёд.
+const PUBLISH_AHEAD_MS = 120 * 24 * 60 * 60 * 1000;
 
-// Пуш о новом подкасте. Без await в роуте: рассылка не держит ответ админке.
-async function notifyPodcast(club, podcast) {
-  try {
-    const readers = await findClubReaders(club);
-    const r = await pushService.sendToUsers(
-      readers,
-      podcastPushPayload(club, podcast),
-      'newAudio'
-    );
-    logger.info('Подкаст: пуш отправлен', {
-      clubId: String(club._id),
-      recipients: r.total,
-      sent: r.sent,
-    });
-  } catch (err) {
-    logger.error('Подкаст: пуш не отправлен', { error: err.message });
+/**
+ * Время публикации из админки (ISO с поясом, админка шлёт московское).
+ * Пусто — сейчас. Прошлое — тоже сейчас. Неверное или слишком далёкое — 400.
+ */
+function parsePublishAt(value, now = new Date()) {
+  const s = value === undefined || value === null ? '' : String(value).trim();
+  if (!s) {return now;}
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) {
+    throw new AppError('VALIDATION_ERROR', 'Неверная дата публикации', 400);
   }
+  if (d.getTime() - now.getTime() > PUBLISH_AHEAD_MS) {
+    throw new AppError('VALIDATION_ERROR', 'Запланировать можно не дальше чем на 120 дней', 400);
+  }
+  return d.getTime() < now.getTime() ? now : d;
 }
 
 const podcastMetaSchema = z.object({
@@ -512,6 +502,8 @@ const podcastMetaSchema = z.object({
     .union([z.boolean(), z.string()])
     .optional()
     .transform((v) => v === true || v === 'true'),
+  // Когда опубликовать (UPDATES-PLAN PS): ISO, пусто — сразу.
+  publishAt: z.string().trim().max(40).optional(),
 });
 
 router.post(
@@ -538,6 +530,10 @@ router.post(
           400
         );
       }
+
+      const now = new Date();
+      const publishedAt = parsePublishAt(req.body.publishAt, now);
+      const scheduled = publishedAt.getTime() > now.getTime();
 
       const podcastId = new mongoose.Types.ObjectId();
       const relPath = path.posix.join(
@@ -579,12 +575,14 @@ router.post(
         title: req.body.title,
         audioFilename: relPath,
         duration,
-        publishedAt: new Date(),
+        publishedAt,
+        // Запланирован с пушем — пуш уйдёт в момент публикации (cron).
+        pushPending: Boolean(req.body.notify && scheduled),
       });
       await club.save();
       outPath = null; // файл привязан к клубу — не удалять в finally
 
-      if (req.body.notify) {
+      if (req.body.notify && !scheduled) {
         const podcast = club.podcasts.find((p) => String(p._id) === String(podcastId));
         notifyPodcast(club.toObject(), podcast);
       }
@@ -612,9 +610,17 @@ router.post(
   }
 );
 
-const podcastTitleSchema = z.object({
-  title: z.string().trim().min(1, 'Укажите название подкаста').max(200),
-});
+// Правка подкаста: название и/или время публикации (только пока он не вышел).
+// publishNow — опубликовать запланированный сразу (пуш, если был отмечен).
+const podcastTitleSchema = z
+  .object({
+    title: z.string().trim().min(1, 'Укажите название подкаста').max(200).optional(),
+    publishAt: z.string().trim().min(1).max(40).optional(),
+    publishNow: z.boolean().optional(),
+  })
+  .refine((b) => b.title !== undefined || b.publishAt !== undefined || b.publishNow, {
+    message: 'Нечего менять',
+  });
 
 router.patch(
   '/:id/podcasts/:podcastId',
@@ -634,8 +640,23 @@ router.patch(
       if (!podcast) {
         throw new AppError('NOT_FOUND', 'Подкаст не найден', 404);
       }
-      podcast.title = req.body.title;
+      if (req.body.title !== undefined) {podcast.title = req.body.title;}
+      const now = new Date();
+      let sendNow = false;
+      if (req.body.publishAt !== undefined || req.body.publishNow) {
+        if (isPodcastPublished(podcast, now)) {
+          throw new AppError('VALIDATION_ERROR', 'Подкаст уже опубликован, время не меняется', 400);
+        }
+        podcast.publishedAt = req.body.publishNow ? now : parsePublishAt(req.body.publishAt, now);
+        // Перенесли на «сейчас» — пуш отправляем сразу, а не ждём cron.
+        if (podcast.pushPending && podcast.publishedAt.getTime() <= now.getTime()) {
+          podcast.pushPending = false;
+          podcast.pushSentAt = now;
+          sendNow = true;
+        }
+      }
       await club.save();
+      if (sendNow) {notifyPodcast(club.toObject(), podcast);}
       const book = await Book.findById(club.bookId).select('title bookSlug').lean();
       return success(res, { club: serializeClub(club, book) });
     } catch (err) {
