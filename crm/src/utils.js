@@ -34,9 +34,17 @@ const MON = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл
 const MONF = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
 const MONG = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 
-const isoDay = (d) => {
-  const x = new Date(d);
-  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+// Время команды — московское (решение 15.12.2026): даты и часы в CRM
+// показываются по Москве (UTC+3 круглый год), в каком бы поясе ни был
+// компьютер. mskParts — поля даты по Москве.
+export function mskParts(value) {
+  const x = new Date(new Date(value).getTime() + 3 * 3600e3);
+  return { y: x.getUTCFullYear(), m: x.getUTCMonth(), d: x.getUTCDate(), wd: x.getUTCDay(), h: x.getUTCHours(), min: x.getUTCMinutes() };
+}
+/** 'YYYY-MM-DD' по Москве (для сравнения дней и полей type="date"). */
+export const isoDay = (v) => {
+  const p = mskParts(v);
+  return `${p.y}-${String(p.m + 1).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
 };
 
 /** «сегодня 14:05», «вчера», «12 ноя», «3 мар 2025». */
@@ -45,11 +53,13 @@ export function fmtD(value, withTime = false) {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return '—';
   const now = new Date();
-  const t = withTime ? ` ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
+  const p = mskParts(d);
+  const t = withTime ? ` ${String(p.h).padStart(2, '0')}:${String(p.min).padStart(2, '0')}` : '';
   const day = isoDay(d);
   if (day === isoDay(now)) return `сегодня${t}`;
   if (day === isoDay(new Date(now.getTime() - 864e5))) return `вчера${t}`;
-  return `${d.getDate()} ${MONG[d.getMonth()].slice(0, 3)}${d.getFullYear() !== now.getFullYear() ? ` ${d.getFullYear()}` : ''}${t}`;
+  const ny = mskParts(now).y;
+  return `${p.d} ${MONG[p.m].slice(0, 3)}${p.y !== ny ? ` ${p.y}` : ''}${t}`;
 }
 
 export const num = (n) => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('ru-RU', { maximumFractionDigits: 2 });

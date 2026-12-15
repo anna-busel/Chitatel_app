@@ -8,7 +8,7 @@ import NewOrderDrawer from '../components/NewOrderDrawer';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../auth/AuthContext';
 import { exportOrders, listOrders } from '../api/crm';
-import { fmtD, money, moneyR, orderStatus, pill, plural } from '../utils';
+import { fmtD, isoDay, money, moneyR, orderStatus, pill, plural } from '../utils';
 
 /**
  * «Заказы» (CRM-PLAN D4) — экран «Заказы» прототипа (markup.html, OR в
@@ -34,7 +34,8 @@ const SOURCES = [
 const PERIODS = [['all', 'За всё время'], ['today', 'Сегодня'], ['week', '7 дней'], ['month', '30 дней']];
 const PERIOD_DAYS = { today: 0, week: 6, month: 30 };
 
-const dayStr = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// Период «за N дней» считается по московским суткам (15.12.2026).
+const dayStr = (d) => isoDay(d);
 const fromFor = (period) => (period in PERIOD_DAYS ? dayStr(new Date(Date.now() - PERIOD_DAYS[period] * 864e5)) : undefined);
 
 const COLUMNS = [
