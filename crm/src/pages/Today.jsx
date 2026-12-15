@@ -4,7 +4,7 @@ import ClientDrawer from '../components/ClientDrawer';
 import Soon from '../components/Soon';
 import { useAuth } from '../auth/AuthContext';
 import { getToday } from '../api/crm';
-import { fmtD, money, orderStatus, pill } from '../utils';
+import { fmtD, money, mskParts, orderStatus, pill } from '../utils';
 
 /**
  * «Сегодня» (CRM-PLAN D7) — экран «Сегодня» прототипа (markup.html,
@@ -22,7 +22,8 @@ import { fmtD, money, orderStatus, pill } from '../utils';
  */
 const WD = ['Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'];
 const MONG = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
-const dateLine = (d) => `${WD[d.getDay()]}, ${d.getDate()} ${MONG[d.getMonth()]}`;
+// Сегодняшняя дата по Москве (15.12.2026).
+const dateLine = (d) => { const p = mskParts(d); return `${WD[p.wd]}, ${p.d} ${MONG[p.m]}`; };
 
 const ROW = { padding: '13px 18px', borderBottom: '1px solid #ECEEF2', display: 'flex', flexDirection: 'column', gap: 6 };
 const LINE = { display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' };

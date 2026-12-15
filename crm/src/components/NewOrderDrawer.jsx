@@ -142,7 +142,7 @@ export default function NewOrderDrawer({ open, preset, onClose, onCreated }) {
     try {
       const o = await createOrder(body);
       if (o.status === 'confirm') toast(`Заказ #${o.num} создан. Перевод ждёт подтверждения Анны, доступ откроется после него.`);
-      else if (o.status === 'new') toast(`Заказ #${o.num} создан, срок оплаты ${new Date(o.deadline).toLocaleDateString('ru-RU')}. Ссылка на оплату появится со страницами оплаты.`);
+      else if (o.status === 'new') toast(`Заказ #${o.num} создан, срок оплаты ${new Date(o.deadline).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })}. Ссылка на оплату появится со страницами оплаты.`);
       else toast(`Заказ #${o.num} ${o.status === 'free' ? 'выдан' : 'оплачен'}. В приложении: ${o.app.text}.`);
       onCreated(o);
     } catch (err) {
