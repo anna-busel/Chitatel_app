@@ -15,6 +15,7 @@ const {
 const balanceAuth = require('./pay-balance.service');
 const { grantText, catalogCtx } = require('./products.service');
 const providers = require('./pay-providers');
+const { mskDayEnd, mskYmd } = require('../../utils/msk');
 
 /**
  * Страницы оплаты pay.chitatel.app (CRM-PLAN E3, 01.12.2026).
@@ -226,7 +227,8 @@ async function checkout(body, now = new Date()) {
       status: 'new',
       source: 'site',
       managerId: null,
-      deadline: new Date(now.getTime() + DEADLINE_DAYS * 864e5),
+      // До конца дня по Москве (15.12.2026).
+      deadline: mskDayEnd(mskYmd(new Date(now.getTime() + DEADLINE_DAYS * 864e5))),
       gift,
       payToken: crypto.randomBytes(18).toString('base64url'),
       payments,
