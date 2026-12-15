@@ -549,8 +549,10 @@ function hasTier2ForClub(user, club, now = new Date()) {
  * Подкасты Анны для приложения (UPDATES-PLAN PD): новые сверху, без
  * audioFilename. Аудио — GET /api/club/:id/podcasts/:podcastId/audio.
  */
-function serializePodcasts(club) {
+function serializePodcasts(club, now = new Date()) {
+  // Запланированные (publishedAt в будущем) не показываем (UPDATES-PLAN PS).
   return (club.podcasts || [])
+    .filter((p) => !p.publishedAt || new Date(p.publishedAt).getTime() <= now.getTime())
     .map((p) => ({
       id: String(p._id),
       title: p.title,
