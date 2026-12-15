@@ -370,7 +370,10 @@ function logout(){ token=refreshToken=me=null; location.reload(); }
 
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
 function toast(m){ var t=document.getElementById('toast'); t.textContent=m; t.classList.add('show'); clearTimeout(t._t); t._t=setTimeout(function(){t.classList.remove('show');},2400); }
-function fmtDate(d){ if(!d) return '—'; var x=new Date(d); if(isNaN(x.getTime())) return '—'; return x.toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'}); }
+// Границы клубного месяца хранятся по UTC (1-е 00:00 — последний день 23:59) — их по UTC.
+function fmtDateUTC(d){ if(!d) return '—'; var x=new Date(d); if(isNaN(x.getTime())) return '—'; return x.toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}); }
+// Даты в админке — по Москве (15.12.2026), в каком бы поясе ни был компьютер.
+function fmtDate(d){ if(!d) return '—'; var x=new Date(d); if(isNaN(x.getTime())) return '—'; return x.toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric',timeZone:'Europe/Moscow'}); }
 var _loaded={};
 function tab(name){
   document.querySelectorAll('.tabs button').forEach(function(b){b.classList.toggle('on',b.dataset.tab===name);});
@@ -687,7 +690,8 @@ async function grantSub(){
   var status=segVal('grStatus'), plan=segVal('grPlan');
   var until=(document.getElementById('grUntil')&&document.getElementById('grUntil').value)||'';
   var body={status:status,plan:plan};
-  if(until) body.expiresAt=until+'T23:59:59';
+  // До конца выбранного дня по Москве (15.12.2026; было по времени сервера).
+  if(until) body.expiresAt=until+'T23:59:59.999+03:00';
   try{ await api('/admin/users/'+_curUser._id+'/subscription',{method:'POST',body:JSON.stringify(body)});
     toast('Подписка выдана'); await openUser(_curUser._id); loadUsers(); loadDash();
   }catch(e){ toast(e.message); }
@@ -1035,7 +1039,7 @@ function renderClubList(){
   el.innerHTML='<div class="card" style="padding:4px 12px">'+_clubs.map(function(c){
     var st=c.isActive?'<span class="badge b-basic">активен</span>':'';
     return '<div class="row" onclick="openClub(\''+c.id+'\')"><div class="meta"><div class="nm">'+esc(c.title)+'</div>'+
-      '<div class="em">'+fmtDate(c.startsAt)+' — '+fmtDate(c.endsAt)+'</div></div>'+st+'<span class="chev">›</span></div>';
+      '<div class="em">'+fmtDateUTC(c.startsAt)+' — '+fmtDateUTC(c.endsAt)+'</div></div>'+st+'<span class="chev">›</span></div>';
   }).join('')+'</div>';
 }
 async function newClub(){ await ensureBooks(); _curClub={ id:null, bookId:'', startsAt:'', endsAt:'' }; renderClub(); }
@@ -1062,26 +1066,66 @@ function renderClub(){
     (c.id?'<div class="divider"></div><div class="lbl" style="margin-top:0">3. Встречи с Анной (Тариф 2)</div><div id="meetBox"></div>':'')+
     (c.id?'<div class="divider"></div><div class="lbl" style="margin-top:0">4. Подкасты Анны</div><div id="podBox"></div>':'')
   );
-  if(c.id){ _meetDraft=(c.meetings||[]).map(function(m){ return { id:m.id, title:m.title, startsAt:m.startsAt, zoomUrl:m.zoomUrl, reminderSentAt:m.reminderSentAt }; }); renderMeetings(); renderPodcasts(); }
+  if(c.id){ _meetDraft=(c.meetings||[]).map(function(m){ return { id:m.id, title:m.title, startsAt:m.startsAt, zoomUrl:m.zoomUrl, reminderSentAt:m.reminderSentAt }; }); renderMeetings(); _podAt=''; renderPodcasts(); }
 }
 // Подкасты Анны (UPDATES-PLAN PD, 30.11.2026). В приложении — блок «Подкасты
 // Анны» под частями разбора во вкладке «Разборы», слушают прямо в списке.
 // mp3 кладётся как есть, ogg (голосовые, запись из Telegram), m4a, wav
 // сервер переводит в mp3.
+// Подкасты: сразу или по расписанию (UPDATES-PLAN PS, 16.12.2026). Время —
+// по Москве, по умолчанию 15:00. После загрузки запланированного форма
+// остаётся в режиме «Запланировать» и предлагает следующий день 15:00 —
+// так удобно загрузить несколько подкастов вперёд подряд.
+var _podMode='now', _podAt='';
+function podDefaultAt(){
+  var now=Date.now(), last=0;
+  (_curClub.podcasts||[]).forEach(function(p){ if(p.scheduled){ var t=new Date(p.publishedAt).getTime(); if(t>last) last=t; } });
+  // Сутки по Москве, в которых ищем ближайшие 15:00: после последнего запланированного — следующие.
+  var base=last?last+24*3600000:now;
+  var day=new Date(base+3*3600000).toISOString().slice(0,10);
+  var at=day+'T15:00';
+  if(new Date(at+':00+03:00').getTime()<=now) at=new Date(new Date(at+':00+03:00').getTime()+24*3600000+3*3600000).toISOString().slice(0,16);
+  return at;
+}
+function podSetMode(m){
+  var dt=document.getElementById('podAt'); if(dt) _podAt=dt.value;
+  _podMode=m; renderPodcasts();
+}
 function renderPodcasts(){
   var box=document.getElementById('podBox'); if(!box) return;
   var list=_curClub.podcasts||[];
+  var keepT=val('podTitle'), keepN=document.getElementById('podNotify');
+  var notifyOn=keepN?keepN.checked:true;
+  if(_podMode==='at' && !_podAt) _podAt=podDefaultAt();
+  var nSch=list.filter(function(p){ return p.scheduled; }).length;
   box.innerHTML=(list.length?list.map(function(p){
-      return '<div class="kv"><span class="k">'+fmtDate(p.publishedAt)+' · '+esc(p.title)+'</span><span class="v">'+fmtDur(p.duration)+
+      var when=p.scheduled
+        ? '<b style="color:#8a5a00">Запланирован · '+fmtMsk(p.publishedAt)+' МСК</b>'+(p.pushPending?' · с пушем':'')
+        : fmtDate(p.publishedAt);
+      var sch=p.scheduled
+        ? '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0 8px">'+
+            '<input type="datetime-local" id="podAt_'+p.id+'" value="'+toLocalDT(p.publishedAt)+'" style="width:auto">'+
+            '<button class="btn ghost sm" onclick="reschedulePodcast(\''+p.id+'\')">Сохранить время</button>'+
+            '<button class="btn ghost sm" onclick="publishPodcastNow(\''+p.id+'\')">Опубликовать сейчас</button>'+
+          '</div>'
+        : '';
+      return '<div class="kv"><span class="k">'+when+' · '+esc(p.title)+'</span><span class="v">'+fmtDur(p.duration)+
         ' <button class="btn ghost sm" style="margin-left:6px" onclick="renamePodcast(\''+p.id+'\')">Название</button>'+
-        ' <button class="btn danger sm" onclick="delPodcast(\''+p.id+'\')">×</button></span></div>';
+        ' <button class="btn danger sm" onclick="delPodcast(\''+p.id+'\')">×</button></span></div>'+sch;
     }).join(''):'<div class="muted" style="padding:6px 0">Подкастов пока нет</div>')+
+    (nSch?'<div class="hint" style="margin-top:4px">Запланировано: '+nSch+'. Участницы увидят каждый подкаст в указанное время, до этого его в клубе нет.</div>':'')+
     '<div class="card" style="margin-top:10px">'+
-      '<div class="fld"><label>Название</label><input id="podTitle" placeholder="Например: О ревности и свободе"></div>'+
+      '<div class="fld"><label>Название</label><input id="podTitle" placeholder="Например: О ревности и свободе" value="'+esc(keepT||'')+'"></div>'+
       '<div class="fld"><label>Аудиофайл (mp3, ogg, m4a, wav)</label><input id="podFile" type="file" accept="audio/*,.ogg,.oga,.opus"></div>'+
-      '<label style="display:flex;gap:8px;align-items:center;margin:4px 0 10px"><input id="podNotify" type="checkbox" checked style="width:auto"> Отправить пуш «Новый подкаст Анны»</label>'+
-      '<button class="btn primary sm" id="podBtn" onclick="uploadPodcast()">Загрузить подкаст</button>'+
-      '<div class="hint">Подкаст появится у участниц клуба этого месяца сразу после загрузки, новые сверху. Пуш получат те, у кого включены уведомления о новых аудио. Ogg и другие форматы сервер переводит в mp3, это может занять минуту.</div>'+
+      '<div class="fld"><label>Когда опубликовать</label>'+
+        '<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">'+
+          '<label style="display:flex;gap:6px;align-items:center"><input type="radio" name="podMode" style="width:auto" '+(_podMode==='now'?'checked':'')+' onchange="podSetMode(\'now\')"> Сразу</label>'+
+          '<label style="display:flex;gap:6px;align-items:center"><input type="radio" name="podMode" style="width:auto" '+(_podMode==='at'?'checked':'')+' onchange="podSetMode(\'at\')"> Запланировать</label>'+
+          (_podMode==='at'?'<input type="datetime-local" id="podAt" value="'+_podAt+'" style="width:auto"> <span class="muted">по Москве</span>':'')+
+        '</div></div>'+
+      '<label style="display:flex;gap:8px;align-items:center;margin:4px 0 10px"><input id="podNotify" type="checkbox" '+(notifyOn?'checked':'')+' style="width:auto"> Отправить пуш «Новый подкаст Анны»'+(_podMode==='at'?' в момент публикации':'')+'</label>'+
+      '<button class="btn primary sm" id="podBtn" onclick="uploadPodcast()">'+(_podMode==='at'?'Загрузить и запланировать':'Загрузить подкаст')+'</button>'+
+      '<div class="hint">«Сразу» — подкаст появится у участниц клуба этого месяца сразу после загрузки. «Запланировать» — в указанные дату и время по Москве (по умолчанию 15:00); можно загрузить несколько подкастов заранее на разные дни, после каждой загрузки форма предложит следующий день. Пуш получат те, у кого включены уведомления о новых аудио. Ogg и другие форматы сервер переводит в mp3, это может занять минуту.</div>'+
     '</div>';
 }
 async function uploadPodcast(){
@@ -1089,9 +1133,36 @@ async function uploadPodcast(){
   var f=document.getElementById('podFile'); if(!f||!f.files.length){ toast('Выберите аудиофайл'); return; }
   var fd=new FormData(); fd.append('audio', f.files[0]); fd.append('title', t);
   fd.append('notify', document.getElementById('podNotify').checked?'true':'false');
+  var at='';
+  if(_podMode==='at'){
+    var dt=document.getElementById('podAt'); _podAt=dt?dt.value:'';
+    if(!_podAt){ toast('Укажите дату и время публикации'); return; }
+    at=mskToISO(_podAt); if(!at){ toast('Неверная дата публикации'); return; }
+    if(new Date(at).getTime()<=Date.now()){ toast('Это время уже прошло. Выберите будущее или «Сразу»'); return; }
+    fd.append('publishAt', at);
+  }
   var btn=document.getElementById('podBtn'); if(btn) btn.disabled=true;
-  try{ toast('Загрузка подкаста…'); var d=await api('/admin/club/'+_curClub.id+'/podcasts',{method:'POST',body:fd}); _curClub=d.club; toast('Подкаст загружен'); renderPodcasts(); }
+  try{
+    toast('Загрузка подкаста…');
+    var d=await api('/admin/club/'+_curClub.id+'/podcasts',{method:'POST',body:fd}); _curClub=d.club;
+    var tt=document.getElementById('podTitle'); if(tt) tt.value='';
+    if(_podMode==='at'){ toast('Подкаст запланирован на '+fmtMsk(at)+' МСК'); _podAt=podDefaultAt(); }
+    else toast('Подкаст загружен');
+    renderPodcasts();
+  }
   catch(e){ toast(e.message); if(btn) btn.disabled=false; }
+}
+async function reschedulePodcast(id){
+  var dt=document.getElementById('podAt_'+id); if(!dt||!dt.value){ toast('Укажите дату и время'); return; }
+  var at=mskToISO(dt.value); if(!at){ toast('Неверная дата'); return; }
+  if(new Date(at).getTime()<=Date.now()){ toast('Это время уже прошло. Нажмите «Опубликовать сейчас»'); return; }
+  try{ var d=await api('/admin/club/'+_curClub.id+'/podcasts/'+id,{method:'PATCH',body:JSON.stringify({publishAt:at})}); _curClub=d.club; toast('Время сохранено: '+fmtMsk(at)+' МСК'); renderPodcasts(); }
+  catch(e){ toast(e.message); }
+}
+async function publishPodcastNow(id){
+  if(!confirm('Опубликовать подкаст сейчас? Участницы увидят его сразу.')) return;
+  try{ var d=await api('/admin/club/'+_curClub.id+'/podcasts/'+id,{method:'PATCH',body:JSON.stringify({publishNow:true})}); _curClub=d.club; toast('Подкаст опубликован'); renderPodcasts(); }
+  catch(e){ toast(e.message); }
 }
 async function renamePodcast(id){
   var p=(_curClub.podcasts||[]).filter(function(x){ return x.id===id; })[0]; if(!p) return;
