@@ -1,3 +1,4 @@
+const { mskDayStart, mskDayEnd } = require('../../utils/msk');
 const mongoose = require('mongoose');
 const CrmOrder = require('../models/CrmOrder');
 const CrmClient = require('../models/CrmClient');
@@ -46,12 +47,12 @@ const and = (...parts) => {
   return list.length === 1 ? list[0] : { $and: list };
 };
 
+// Фильтр «с / по» — сутки по Москве (15.12.2026; было по времени сервера).
 function parseDay(s, endOfDay) {
   if (!s) {return null;}
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s));
-  const d = m
-    ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), ...(endOfDay ? [23, 59, 59, 999] : [0, 0, 0, 0]))
-    : new Date(s);
+  const day = endOfDay ? mskDayEnd(s) : mskDayStart(s);
+  if (day) {return day;}
+  const d = new Date(s);
   return Number.isNaN(d.getTime()) ? null : d;
 }
 

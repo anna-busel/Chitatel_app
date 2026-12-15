@@ -6,6 +6,7 @@ const { getReminderSetting, reminderCron } = require('../services/reminder.servi
 const { takeNextText } = require('../services/reminder-text.service');
 const { getNotif } = require('../services/notification-setting.service');
 const { scheduleMeetingReminders } = require('./meeting-reminders');
+const { schedulePodcastPublish } = require('./podcast-publish');
 const { sendDailyDigest } = require('../services/club-chat-push.service');
 const { sendQaDigest } = require('../services/qa-digest.service');
 const streakService = require('../services/streak.service');
@@ -241,6 +242,13 @@ const schedulePushJobs = async () => {
     scheduleMeetingReminders();
   } catch (err) {
     logger.error('Meeting reminders schedule error', { message: err.message });
+  }
+
+  // Пуши запланированных подкастов (UPDATES-PLAN PS).
+  try {
+    schedulePodcastPublish();
+  } catch (err) {
+    logger.error('Podcast publish schedule error', { message: err.message });
   }
 
   // Вечерняя сводка чата клуба (UPDATES-PLAN U).
