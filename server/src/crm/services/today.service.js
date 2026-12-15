@@ -1,3 +1,4 @@
+const { mskTodayStart, mskTodayEnd } = require('../../utils/msk');
 const mongoose = require('mongoose');
 const CrmOrder = require('../models/CrmOrder');
 const CrmClient = require('../models/CrmClient');
@@ -27,7 +28,7 @@ const { round2 } = require('./view.helpers');
  * Задачи (K), входящие (I) и заявки в каналы (G) пока никто не создаёт —
  * блоки читают свои коллекции и показывают пустое состояние.
  *
- * «Сегодня» — по локальному времени сервера (как ключи месяцев, L1).
+ * «Сегодня» — сутки по Москве (с 15.12.2026; ключи месяцев L1 не менялись).
  */
 const { ObjectId } = mongoose.Types;
 
@@ -41,11 +42,12 @@ const DAY = 24 * 60 * 60 * 1000;
 
 const idStr = (v) => (v === null || v === undefined ? null : String(v && v._id ? v._id : v));
 
+// «Сегодня» — сутки по Москве (15.12.2026; было по времени сервера).
 function endOfDay(now = new Date()) {
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  return mskTodayEnd(now);
 }
 function startOfDay(now = new Date()) {
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+  return mskTodayStart(now);
 }
 
 // --- условия запросов (общие с уведомлениями D8) --------------------------

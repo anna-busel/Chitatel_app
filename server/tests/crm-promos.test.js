@@ -23,7 +23,8 @@ describe('промокоды', () => {
     const create = jest.spyOn(CrmPromo, 'create').mockImplementation(async (d) => ({ _id: 'p1', used: 0, ...d }));
     const row = await svc.createPromo({ code: 'winter15', type: '%', value: 15, scope: 'club', until: '2026-12-31' });
     expect(create.mock.calls[0][0]).toMatchObject({ code: 'WINTER15', active: true, scope: 'club' });
-    expect(create.mock.calls[0][0].until.toISOString()).toBe('2026-12-31T23:59:59.999Z');
+    // До конца дня по Москве (15.12.2026).
+    expect(create.mock.calls[0][0].until.toISOString()).toBe('2026-12-31T20:59:59.999Z');
     expect(row.disc).toBe('−15%');
     await expect(svc.createPromo({ code: 'BIG', type: '%', value: 150 })).rejects.toThrow('не больше 100');
     await expect(svc.createPromo({ code: 'а', type: 'fixed', value: 10 })).rejects.toThrow('латиница');
