@@ -322,9 +322,14 @@ async function recordRead(userId, pages = 0, now = new Date()) {
   return markDay(userId, 'read', { now, user: u });
 }
 
-/** Удалить файл фото дня; отсутствие файла — не ошибка. */
+/**
+ * Удалить файл фото дня; отсутствие файла — не ошибка. С лентой (H7,
+ * 18.12.2026) фото дня — это фото поста ленты (feed/...): его файл
+ * принадлежит посту и удаляется вместе с ним, здесь трогаем только свои
+ * файлы streak/... (до ленты фото дня хранилось там).
+ */
 async function removeDayPhoto(relPath) {
-  if (!relPath) {return;}
+  if (!relPath || !String(relPath).startsWith('streak/')) {return;}
   try {
     await fs.promises.unlink(imageService.absoluteImagePath(relPath));
   } catch (_e) {
@@ -333,9 +338,10 @@ async function removeDayPhoto(relPath) {
 }
 
 /**
- * I7: фото книги за сегодня. Одно фото в день: новое заменяет прежнее (старый
- * файл удаляется). Засчитывает день. relPath — уже сохранённый файл
- * (routes/streak.js); если участницы нет, файл удаляется здесь.
+ * I7: фото книги за сегодня. Одно фото дня: новое заменяет прежнее на экране
+ * серии. Засчитывает день. С 18.12 (H7) relPath — фото поста ленты
+ * (feed.service.publishPhoto); старый файл streak/... удаляется, файлы ленты
+ * остаются у своих постов.
  */
 async function recordPhoto(userId, relPath, now = new Date()) {
   const u = await User.findById(userId).select(USER_FIELDS).lean();
@@ -354,6 +360,19 @@ async function recordPhoto(userId, relPath, now = new Date()) {
     await removeDayPhoto(before.photoStoragePath);
   }
   return markDay(userId, 'photo', { now, user: u });
+}
+
+/**
+ * H7: пост ленты удалён — убрать его фото из дней серии. День остаётся
+ * засчитанным, на экране серии просто нет картинки.
+ */
+async function forgetDayPhoto(userId, relPaths) {
+  const paths = (relPaths || []).filter(Boolean);
+  if (paths.length === 0) {return;}
+  await DailyActivity.updateMany(
+    { userId, photoStoragePath: { $in: paths } },
+    { $set: { photoStoragePath: null } }
+  );
 }
 
 function photoUrlOf(relPath) {
@@ -539,6 +558,7 @@ module.exports = {
   addListening,
   recordRead,
   recordPhoto,
+  forgetDayPhoto,
   getStreak,
   runNightly,
   sendEveningPush,
