@@ -210,6 +210,13 @@ class ApiEndpoints {
   static String clubChatContext(String clubMonthId, String messageId) =>
       '/club/$clubMonthId/chat/context/$messageId';
 
+  /// CH4 (18.12.2026): поиск по чату месяца. Query: q, filter (all|anna|photo|voice), before.
+  static String clubChatSearch(String clubMonthId) =>
+      '/club/$clubMonthId/chat/search';
+
+  /// CH2 (18.12.2026): в каком клубе сообщение из ссылки /m/<id>.
+  static String clubChatLocate(String messageId) => '/club/chat/locate/$messageId';
+
   /// POST /api/club/:clubMonthId/chat/image — загрузить картинку в чат.
   /// multipart/form-data: поле "image" (файл), опц. "text" (caption), "replyToId".
   /// Возвращает созданное сообщение type=image с signed imageUrl (TTL 1 час).
