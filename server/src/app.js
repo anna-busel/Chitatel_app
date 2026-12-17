@@ -37,6 +37,7 @@ const friendsRoutes = require('./routes/friends');
 const userRoutes = require('./routes/users');
 const shelfRoutes = require('./routes/shelf');
 const streakRoutes = require('./routes/streak');
+const feedRoutes = require('./routes/feed');
 const notificationRoutes = require('./routes/notifications');
 const adminPushRoutes = require('./routes/admin-push');
 const adminUsersRoutes = require('./routes/admin-users');
@@ -114,6 +115,9 @@ app.post('/api/club/:clubMonthId/chat/voice', uploadLimiter);
 app.post('/api/profile/avatar', uploadLimiter);
 // Своя книга с фото на полку (UPDATES-PLAN G2) — тот же лимит загрузок.
 app.post('/api/shelf', uploadLimiter);
+// Лента (H) и фото дня серии (I7) — тот же лимит загрузок.
+app.post('/api/feed', uploadLimiter);
+app.post('/api/streak/photo', uploadLimiter);
 // Жалобы: на сообщение чата и на пользователя — 10/мин.
 app.post('/api/club/chat/:messageId/report', reportLimiter);
 app.post('/api/users/:id/report', reportLimiter);
@@ -151,6 +155,8 @@ app.use('/api/users', userRoutes);
 // Полка (UPDATES-PLAN G2) и серия (I3), 10.12.2026.
 app.use('/api/shelf', shelfRoutes);
 app.use('/api/streak', streakRoutes);
+// Лента фото на Главной (UPDATES-PLAN H, 18.12.2026).
+app.use('/api/feed', feedRoutes);
 
 // Push-уведомления (Фаза 6, 6.1): регистрация APNs-токена устройства.
 app.use('/api/notifications', notificationRoutes);
