@@ -22,6 +22,7 @@ const clubChatPush = require('../services/club-chat-push.service');
 const chatUnread = require('../services/chat-unread.service');
 const qaService = require('../services/qa.service');
 const chatQuestions = require('../services/chat-questions.service');
+const clubPins = require('../services/club-pins.service');
 const logger = require('../config/logger');
 const User = require('../models/User');
 const ClubMonth = require('../models/ClubMonth');
@@ -53,9 +54,14 @@ const EDIT_WINDOW_MS = 15 * 60 * 1000;
 const LINK_REGEX =
   /(https?:\/\/|www\.)[^\s]+|\b[a-z0-9-]+\.[a-z]{2,24}(\/[^\s]*)?/i;
 
+// CH2 (18.12.2026): ссылки на сообщения клуба (кнопка «Скопировать ссылку»)
+// разрешены всем — перед проверкой они вырезаются из текста.
+const MESSAGE_LINK_REGEX =
+  /https:\/\/(?:api|ru)\.chitatel\.app\/m\/[0-9a-f]{24}(?![0-9a-z\/])/gi;
+
 function containsLink(text) {
   if (typeof text !== 'string' || text.length === 0) return false;
-  return LINK_REGEX.test(text);
+  return LINK_REGEX.test(text.replace(MESSAGE_LINK_REGEX, ' '));
 }
 
 // Бросает LINK_NOT_ALLOWED если текст содержит ссылку И юзер не админ.
@@ -180,6 +186,57 @@ function withFreshMedia(message) {
   }
 
   return message;
+}
+
+/**
+ * CH1: видимые закреплённые клуба, последние закреплённые первыми.
+ * Удалённые, скрытые модерацией и от заблокированных авторов — не отдаём.
+ */
+async function loadVisiblePinned(club, blockedSet) {
+  const ids = clubPins.pinnedIdsOf(club);
+  if (ids.length === 0) return [];
+  const docs = await ChatMessage.find({ _id: { $in: ids } })
+    .select('-readBy')
+    .populate('userId', 'name avatarUrl')
+    .populate(REPLY_POPULATE)
+    .lean();
+  const byId = new Map(docs.map((d) => [String(d._id), d]));
+  const out = [];
+  for (const id of [...ids].reverse()) {
+    const m = byId.get(id);
+    if (!m || m.deletedAt || m.isHidden) continue;
+    const authorId = m.userId && m.userId._id ? m.userId._id : m.userId;
+    if (authorId && blockedSet.has(String(authorId))) continue;
+    withFreshMedia(m);
+    out.push(stripBlockedReply(m, blockedSet));
+  }
+  return out;
+}
+
+/**
+ * CH5: ответы на мои сообщения и упоминания меня после lastReadAt (если его
+ * нет — за всё время клуба), без моих, удалённых, скрытых и от заблокированных.
+ * От старых к новым, не больше 99.
+ */
+async function findUnreadMentionIds(userId, clubMonthId, lastReadAt, blockedIds) {
+  const mine = await ChatMessage.find({ clubMonthId, userId })
+    .select('_id')
+    .lean();
+  const myIds = mine.map((m) => m._id);
+  const or = [{ mentions: userId }];
+  if (myIds.length) or.push({ replyToId: { $in: myIds } });
+  const filter = {
+    ...liveMessagesFilter(clubMonthId),
+    userId: { $nin: [...blockedIds, userId] },
+    $or: or,
+  };
+  if (lastReadAt) filter.createdAt = { $gt: lastReadAt };
+  const found = await ChatMessage.find(filter)
+    .select('_id')
+    .sort({ createdAt: 1 })
+    .limit(99)
+    .lean();
+  return found.map((m) => String(m._id));
 }
 
 // Хелпер: загрузить сообщение по id с полным populate (автор + reply-снапшот)
@@ -677,25 +734,16 @@ router.get(
       // Вырезаем reply-превью на сообщения заблокированных.
       messages.forEach((m) => stripBlockedReply(m, blockedSet));
 
-      // Закреплённое сообщение — отдаём отдельно ТОЛЬКО на первой странице
-      // (before не задан), чтобы баннер закрепа был виден сразу при входе.
-      // На страницах пагинации (before задан) не нужно — баннер уже показан.
-      let pinnedMessage = null;
-      if (!before && req.club.pinnedMessageId) {
-        const pinned = await findMessagePopulated(req.club.pinnedMessageId);
-        // Не отдаём если удалено/скрыто (баннер должен исчезнуть) или если
-        // автор закрепа заблокирован этим пользователем.
-        const pinnedAuthorId =
-          pinned && pinned.userId && pinned.userId._id
-            ? pinned.userId._id
-            : pinned && pinned.userId;
-        const pinnedAuthorBlocked =
-          pinnedAuthorId && blockedSet.has(String(pinnedAuthorId));
-
-        if (pinned && !pinned.deletedAt && !pinned.isHidden && !pinnedAuthorBlocked) {
-          pinnedMessage = stripBlockedReply(pinned, blockedSet);
-        }
+      // Закреплённые — отдаём ТОЛЬКО на первой странице (before не задан),
+      // чтобы плашка закрепа была видна сразу при входе. CH1: pinnedMessages —
+      // все видимые закрепы, последние первыми; pinnedMessage — последний
+      // (для версий до 1.0.8). Удалённые, скрытые и от заблокированных
+      // авторов не отдаём.
+      let pinnedMessages = [];
+      if (!before) {
+        pinnedMessages = await loadVisiblePinned(req.club, blockedSet);
       }
+      const pinnedMessage = pinnedMessages.length ? pinnedMessages[0] : null;
 
       // V1 (10.11.2026): «прочитано до» текущего пользователя — только на
       // первой странице, для разделителя «Новые сообщения». Старые клиенты
@@ -713,13 +761,129 @@ router.get(
         }
       }
 
+      // CH5: непрочитанные ответы на мои сообщения и упоминания меня — для
+      // кнопки «@» (id от старых к новым), только на первой странице.
+      let mentionIds = [];
+      if (!before) {
+        mentionIds = await findUnreadMentionIds(
+          req.user.userId,
+          req.club._id,
+          lastReadAt,
+          blockedIds
+        );
+      }
+
       return success(res, {
         messages,
         hasMore: messages.length === limit,
         pinnedMessage,
+        pinnedMessages,
+        mentionIds,
         lastReadAt,
         lastReadMessageId,
       });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
+/**
+ * GET /api/club/chat/locate/:messageId — CH2 (18.12.2026).
+ * Ссылка на сообщение (https://api.chitatel.app/m/<id>) знает только id
+ * сообщения; приложение спрашивает, в каком оно клубе, и открывает чат.
+ * Доступ к клубу — как у остальных /chat/:messageId (assertClubAccessForMessage).
+ * Удалённое, скрытое или от заблокированного автора — 404.
+ */
+router.get('/chat/locate/:messageId', async (req, res, next) => {
+  try {
+    const { messageId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(messageId)) {
+      throw new AppError('NOT_FOUND', 'Сообщение не найдено', 404);
+    }
+    const message = await ChatMessage.findById(messageId)
+      .select('clubMonthId userId deletedAt isHidden')
+      .lean();
+    if (!message || message.deletedAt || message.isHidden) {
+      throw new AppError('NOT_FOUND', 'Сообщение не найдено или удалено', 404);
+    }
+    await assertClubAccessForMessage(req.user.userId, message.clubMonthId);
+    const blockedIds = await getBlockedIds(req.user.userId);
+    if (blockedIds.map(String).includes(String(message.userId))) {
+      throw new AppError('NOT_FOUND', 'Сообщение не найдено или удалено', 404);
+    }
+    return success(res, {
+      clubMonthId: String(message.clubMonthId),
+      messageId: String(message._id),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * GET /api/club/:clubMonthId/chat/search — CH4 (18.12.2026).
+ * Поиск по чату месяца клуба: по тексту (и подписи к фото — это тот же text),
+ * без учёта регистра. Фильтры: all | anna (сообщения ведущей) | photo | voice.
+ * Без слова — только с фильтром (весь список Анны, все фото, все голосовые).
+ * Удалённые, скрытые и от заблокированных — не отдаются. Новые первыми,
+ * страницы по limit, курсор before (createdAt последнего).
+ */
+const chatSearchSchema = z.object({
+  q: z.string().trim().max(100).optional().default(''),
+  filter: z.enum(['all', 'anna', 'photo', 'voice']).default('all'),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  before: z
+    .string()
+    .datetime()
+    .optional()
+    .transform((s) => (s ? new Date(s) : undefined)),
+});
+
+function escapeRegex(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+router.get(
+  '/:clubMonthId/chat/search',
+  validate(chatSearchSchema, 'query'),
+  resolveClubAccess,
+  async (req, res, next) => {
+    try {
+      const { q, filter: kind, limit, before } = req.query;
+      if (q.length < 2 && kind === 'all') {
+        throw new AppError('VALIDATION_ERROR', 'Введите хотя бы 2 буквы', 400);
+      }
+
+      const blockedIds = await getBlockedIds(req.user.userId);
+      const blockedSet = new Set(blockedIds.map(String));
+
+      const filter = liveMessagesFilter(req.club._id);
+      if (kind === 'anna') {
+        const admins = await User.find({ role: 'admin', staffOnly: { $ne: true } })
+          .select('_id')
+          .lean();
+        const ids = admins.map((u) => u._id).filter((id) => !blockedSet.has(String(id)));
+        filter.userId = { $in: ids };
+      } else if (blockedIds.length > 0) {
+        filter.userId = { $nin: blockedIds };
+      }
+      if (kind === 'photo') filter.type = 'image';
+      if (kind === 'voice') filter.type = 'voice';
+      if (q.length > 0) filter.text = { $regex: escapeRegex(q), $options: 'i' };
+      if (before) filter.createdAt = { $lt: before };
+
+      const messages = await ChatMessage.find(filter)
+        .select('-readBy')
+        .sort({ createdAt: -1 })
+        .limit(limit)
+        .populate('userId', 'name avatarUrl')
+        .populate(REPLY_POPULATE)
+        .lean();
+      messages.forEach(withFreshMedia);
+      messages.forEach((m) => stripBlockedReply(m, blockedSet));
+
+      return success(res, { messages, hasMore: messages.length === limit });
     } catch (err) {
       return next(err);
     }
@@ -1545,13 +1709,14 @@ router.delete('/chat/:messageId', async (req, res, next) => {
     message.deletedAt = new Date();
     await message.save();
 
-    // Если удалили закреплённое — снимаем закреп с клуба (баннер исчезнет).
-    await ClubMonth.updateOne(
-      { _id: message.clubMonthId, pinnedMessageId: message._id },
-      { $set: { pinnedMessageId: null } }
-    );
-
     const io = req.app.get('io');
+
+    // Если удалили закреплённое — убираем его из закрепов клуба.
+    if (message.isPinned) {
+      const ids = await clubPins.removePin(message.clubMonthId, message._id);
+      emitToClub(io, message.clubMonthId, 'chat:pin_changed', clubPins.pinPayload(ids));
+    }
+
     emitToClub(io, message.clubMonthId, 'chat:message_deleted', {
       messageId: String(message._id),
     });
@@ -1765,12 +1930,12 @@ router.post(
  * Правила:
  * - ТОЛЬКО Анна (role=admin) может закреплять/откреплять (как в Telegram —
  *   в канале закрепляет админ).
- * - 1 закреп на клуб (ClubMonth.pinnedMessageId). Новый закреп заменяет
- *   старый. isPinned на сообщениях синхронизируется (старое=false, новое=true).
+ * - CH1 (18.12.2026): закрепов несколько, до 20 (club-pins.service). Новый
+ *   добавляется к списку; pinnedMessageId = последний (для версий до 1.0.8).
  * - Нельзя закрепить удалённое/скрытое сообщение.
  *
- * Эмитит chat:pin_changed { pinnedMessageId } всем в клубе — баннер закрепа
- * у всех обновится в реальном времени.
+ * Эмитит chat:pin_changed { pinnedMessageId, pinnedMessageIds } всем в клубе
+ * (pinnedMessageIds — последние первыми) — плашка у всех обновится сразу.
  */
 const pinSchema = z.object({
   pinned: z.boolean(),
@@ -1812,46 +1977,15 @@ router.post(
         );
       }
 
-      if (req.body.pinned) {
-        // Снимаем флаг с прежнего закрепа (если был другой).
-        if (
-          req.club.pinnedMessageId &&
-          String(req.club.pinnedMessageId) !== String(message._id)
-        ) {
-          await ChatMessage.updateOne(
-            { _id: req.club.pinnedMessageId },
-            { $set: { isPinned: false } }
-          );
-        }
-        message.isPinned = true;
-        await message.save();
-        await ClubMonth.updateOne(
-          { _id: req.club._id },
-          { $set: { pinnedMessageId: message._id } }
-        );
-      } else {
-        // Открепляем только если откреплеваемое — текущий закреп.
-        message.isPinned = false;
-        await message.save();
-        if (
-          req.club.pinnedMessageId &&
-          String(req.club.pinnedMessageId) === String(message._id)
-        ) {
-          await ClubMonth.updateOne(
-            { _id: req.club._id },
-            { $set: { pinnedMessageId: null } }
-          );
-        }
-      }
-
-      const newPinnedId = req.body.pinned ? String(message._id) : null;
+      const ids = req.body.pinned
+        ? await clubPins.addPin(req.club._id, message._id)
+        : await clubPins.removePin(req.club._id, message._id);
+      const payload = clubPins.pinPayload(ids);
 
       const io = req.app.get('io');
-      emitToClub(io, req.club._id, 'chat:pin_changed', {
-        pinnedMessageId: newPinnedId,
-      });
+      emitToClub(io, req.club._id, 'chat:pin_changed', payload);
 
-      return success(res, { pinnedMessageId: newPinnedId });
+      return success(res, payload);
     } catch (err) {
       return next(err);
     }
