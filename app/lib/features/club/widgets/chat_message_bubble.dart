@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../models/chat_message.dart';
+import '../../../shared/widgets/fit_or_scroll.dart';
+import '../providers/chat_jump_provider.dart';
 import 'voice_player.dart';
 
 /// 6 разрешённых реакций. Должен совпадать с ALLOWED_REACTIONS
@@ -159,10 +161,26 @@ class ChatMessageBubble extends StatelessWidget {
     this.onReplyTap,
     this.onAuthorTap,
     this.onPinToggle,
+    this.onCopy,
+    this.onCopyLink,
+    this.onMessageLinkTap,
+    this.linkPreviewFor,
   });
 
   final ChatMessage message;
   final String? currentUserId;
+
+  /// CH3 (1.0.8): «Копировать» текст в меню. null — пункта нет.
+  final VoidCallback? onCopy;
+
+  /// CH2 (1.0.8): «Скопировать ссылку» на это сообщение. null — пункта нет.
+  final VoidCallback? onCopyLink;
+
+  /// CH2: тап по карточке ссылки на сообщение клуба в тексте.
+  final void Function(String messageId)? onMessageLinkTap;
+
+  /// CH2: сообщение по id для превью карточки ссылки (если оно уже загружено).
+  final ChatMessage? Function(String messageId)? linkPreviewFor;
 
   /// Временная подсветка после перехода к этому сообщению (закреп/reply).
   /// Управляется таймером в chat_tab (выставляется на ~1.8 сек).
@@ -391,6 +409,8 @@ class ChatMessageBubble extends StatelessWidget {
               message: message,
               textColor: textColor,
               isMine: isMine,
+              onMessageLinkTap: onMessageLinkTap,
+              linkPreviewFor: linkPreviewFor,
             ),
             const SizedBox(height: 4),
             _MetaRow(message: message, metaColor: metaColor),
@@ -540,6 +560,8 @@ class ChatMessageBubble extends StatelessWidget {
           onDelete: onDelete,
           onReport: onReport,
           onPinToggle: onPinToggle,
+          onCopy: message.text.trim().isEmpty ? null : onCopy,
+          onCopyLink: onCopyLink,
         );
       },
       transitionBuilder: (ctx, anim, _, child) {
@@ -578,6 +600,8 @@ class _ActionMenuContent extends StatelessWidget {
     this.onDelete,
     this.onReport,
     this.onPinToggle,
+    this.onCopy,
+    this.onCopyLink,
   });
 
   final ChatMessage message;
@@ -585,6 +609,8 @@ class _ActionMenuContent extends StatelessWidget {
   final bool isMine;
   final bool isAdmin;
   final bool canEdit;
+  final VoidCallback? onCopy;
+  final VoidCallback? onCopyLink;
   final void Function(String emoji)? onReactionTap;
   final VoidCallback? onReply;
   final VoidCallback? onEdit;
@@ -594,123 +620,144 @@ class _ActionMenuContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Крупный шрифт: 7 пунктов меню могут не влезть по высоте — прокрутка.
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Material(
-          color: Colors.transparent,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // — Ряд эмодзи-реакций (крупные) — отдельная «пилюля» сверху.
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                decoration: BoxDecoration(
-                  color: AppColors.cardBackground,
-                  borderRadius: BorderRadius.circular(28),
-                  boxShadow: AppColors.cardShadow,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: kAllowedReactions.map((emoji) {
-                    final mine = message.reactions.any((r) =>
-                        r.emoji == emoji &&
-                        currentUserId != null &&
-                        r.containsUser(currentUserId!));
-                    return GestureDetector(
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        onReactionTap?.call(emoji);
-                      },
-                      child: Container(
-                        margin:
-                            const EdgeInsets.symmetric(horizontal: 2),
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: mine
-                              ? AppColors.terracotta.withOpacity(0.15)
-                              : Colors.transparent,
-                          shape: BoxShape.circle,
+      child: SheetScroll(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+          child: Material(
+            color: Colors.transparent,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // — Ряд эмодзи-реакций (крупные) — отдельная «пилюля» сверху.
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppColors.cardBackground,
+                    borderRadius: BorderRadius.circular(28),
+                    boxShadow: AppColors.cardShadow,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: kAllowedReactions.map((emoji) {
+                      final mine = message.reactions.any((r) =>
+                          r.emoji == emoji &&
+                          currentUserId != null &&
+                          r.containsUser(currentUserId!));
+                      return GestureDetector(
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          onReactionTap?.call(emoji);
+                        },
+                        child: Container(
+                          margin:
+                              const EdgeInsets.symmetric(horizontal: 2),
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: mine
+                                ? AppColors.terracotta.withOpacity(0.15)
+                                : Colors.transparent,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Text(
+                            emoji,
+                            style: const TextStyle(fontSize: 30),
+                          ),
                         ),
-                        child: Text(
-                          emoji,
-                          style: const TextStyle(fontSize: 30),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                // — Карточка действий —
+                Container(
+                  width: 240,
+                  decoration: BoxDecoration(
+                    color: AppColors.cardBackground,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: AppColors.cardShadow,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (onReply != null)
+                        _ActionTile(
+                          icon: Icons.reply,
+                          label: 'Ответить',
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            onReply?.call();
+                          },
                         ),
-                      ),
-                    );
-                  }).toList(),
+                      if (onCopy != null)
+                        _ActionTile(
+                          icon: Icons.copy_rounded,
+                          label: 'Копировать',
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            onCopy?.call();
+                          },
+                        ),
+                      if (onCopyLink != null)
+                        _ActionTile(
+                          icon: Icons.link_rounded,
+                          label: 'Скопировать ссылку',
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            onCopyLink?.call();
+                          },
+                        ),
+                      if (isAdmin && onPinToggle != null)
+                        _ActionTile(
+                          icon: message.isPinned
+                              ? Icons.push_pin_outlined
+                              : Icons.push_pin,
+                          label: message.isPinned ? 'Открепить' : 'Закрепить',
+                          iconColor: AppColors.terracotta,
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            onPinToggle?.call(!message.isPinned);
+                          },
+                        ),
+                      if (canEdit)
+                        _ActionTile(
+                          icon: Icons.edit_outlined,
+                          label: 'Изменить',
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            onEdit?.call();
+                          },
+                        ),
+                      if (isMine && onDelete != null)
+                        _ActionTile(
+                          icon: Icons.delete_outline,
+                          label: 'Удалить',
+                          iconColor: AppColors.error,
+                          labelColor: AppColors.error,
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            onDelete?.call();
+                          },
+                        ),
+                      if (!isMine && onReport != null)
+                        _ActionTile(
+                          icon: Icons.flag_outlined,
+                          label: 'Пожаловаться',
+                          iconColor: AppColors.error,
+                          labelColor: AppColors.error,
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            onReport?.call();
+                          },
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              // — Карточка действий —
-              Container(
-                width: 240,
-                decoration: BoxDecoration(
-                  color: AppColors.cardBackground,
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: AppColors.cardShadow,
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (onReply != null)
-                      _ActionTile(
-                        icon: Icons.reply,
-                        label: 'Ответить',
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          onReply?.call();
-                        },
-                      ),
-                    if (isAdmin && onPinToggle != null)
-                      _ActionTile(
-                        icon: message.isPinned
-                            ? Icons.push_pin_outlined
-                            : Icons.push_pin,
-                        label: message.isPinned ? 'Открепить' : 'Закрепить',
-                        iconColor: AppColors.terracotta,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          onPinToggle?.call(!message.isPinned);
-                        },
-                      ),
-                    if (canEdit)
-                      _ActionTile(
-                        icon: Icons.edit_outlined,
-                        label: 'Изменить',
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          onEdit?.call();
-                        },
-                      ),
-                    if (isMine && onDelete != null)
-                      _ActionTile(
-                        icon: Icons.delete_outline,
-                        label: 'Удалить',
-                        iconColor: AppColors.error,
-                        labelColor: AppColors.error,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          onDelete?.call();
-                        },
-                      ),
-                    if (!isMine && onReport != null)
-                      _ActionTile(
-                        icon: Icons.flag_outlined,
-                        label: 'Пожаловаться',
-                        iconColor: AppColors.error,
-                        labelColor: AppColors.error,
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          onReport?.call();
-                        },
-                      ),
-                  ],
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1000,21 +1047,54 @@ class _MessageContent extends StatelessWidget {
     required this.message,
     required this.textColor,
     required this.isMine,
+    this.onMessageLinkTap,
+    this.linkPreviewFor,
   });
   final ChatMessage message;
   final Color textColor;
   final bool isMine;
+  final void Function(String messageId)? onMessageLinkTap;
+  final ChatMessage? Function(String messageId)? linkPreviewFor;
+
+  /// CH2: ссылки на сообщения клуба — карточкой под текстом, сама ссылка
+  /// из текста убирается (видно «Сообщение в чате · автор, дата»).
+  Widget _textWithLinks() {
+    final linkIds = messageLinkIds(message.text);
+    if (linkIds.isEmpty) {
+      return buildMentionText(
+        message.text,
+        baseColor: textColor,
+        isMine: isMine,
+      );
+    }
+    final rest = message.text.replaceAll(clubMessageLinkRegExp, '').trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (rest.isNotEmpty)
+          buildMentionText(rest, baseColor: textColor, isMine: isMine),
+        for (final id in linkIds.take(3))
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: _MessageLinkCard(
+              preview: linkPreviewFor?.call(id),
+              isMine: isMine,
+              onTap: onMessageLinkTap == null
+                  ? null
+                  : () => onMessageLinkTap!(id),
+            ),
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     switch (message.type) {
       case ChatMessageType.text:
       case ChatMessageType.unknown:
-        return buildMentionText(
-          message.text,
-          baseColor: textColor,
-          isMine: isMine,
-        );
+        return _textWithLinks();
 
       case ChatMessageType.image:
         return buildMentionText(
@@ -1566,5 +1646,88 @@ class _LeftSwipeRecognizer extends HorizontalDragGestureRecognizer {
           pointerDeviceKind,
           deviceTouchSlop,
         );
+  }
+}
+
+/// CH2 (1.0.8): карточка ссылки на сообщение клуба внутри пузыря. Превью
+/// (автор, дата, начало текста) — если это сообщение уже загружено в чате;
+/// иначе просто «Сообщение в чате клуба». Тап — переход к сообщению.
+class _MessageLinkCard extends StatelessWidget {
+  const _MessageLinkCard({
+    required this.preview,
+    required this.isMine,
+    this.onTap,
+  });
+
+  final ChatMessage? preview;
+  final bool isMine;
+  final VoidCallback? onTap;
+
+  static const _months = [
+    'янв', 'фев', 'мар', 'апр', 'мая', 'июн',
+    'июл', 'авг', 'сен', 'окт', 'ноя', 'дек',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final p = preview;
+    final accent = isMine ? Colors.white : AppColors.terracotta;
+    final textColor = isMine ? Colors.white : AppColors.textPrimary;
+    String title = 'Сообщение в чате клуба';
+    String? body;
+    if (p != null && !p.isDeleted) {
+      final d = p.createdAt.toLocal();
+      title = 'Сообщение в чате · ${p.author.name}, ${d.day} ${_months[d.month - 1]}';
+      body = switch (p.type) {
+        ChatMessageType.image => p.text.trim().isEmpty ? 'Фото' : p.text.trim(),
+        ChatMessageType.voice => 'Голосовое сообщение',
+        _ => p.text.trim(),
+      };
+    }
+    return Material(
+      color: isMine
+          ? Colors.white.withOpacity(0.14)
+          : AppColors.cardBackground,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.link_rounded, size: 14, color: accent),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.micro.copyWith(
+                        color: accent,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (body != null && body.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  body,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.caption.copyWith(color: textColor),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
