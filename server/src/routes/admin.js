@@ -20,6 +20,7 @@ const { runWeeklyReports } = require('../jobs/weekly-report');
 const { runMonthlyReports } = require('../jobs/monthly-report');
 const pushService = require('../services/push.service');
 const qaService = require('../services/qa.service');
+const clubPins = require('../services/club-pins.service');
 
 const router = Router();
 
@@ -375,17 +376,11 @@ router.post(
 
 /**
  * POST /api/admin/club-months/:clubMonthId/pin
- * Закрепить сообщение в чате клуба (1 шт на клуб, только Анна — AI-CONTEXT v5).
+ * Закрепить сообщение в чате клуба (CH1: добавляется к закрепам, до 20).
  *
  * Body: { messageId }
  *
- * Логика:
- * - Снимаем isPinned со старого закрепа (если был)
- * - Ставим isPinned=true новому
- * - Обновляем ClubMonth.pinnedMessageId
- * - Эмитим chat:pin_changed в комнату
- *
- * Передача messageId=null → снять закреп.
+ * Эмитит chat:pin_changed в комнату. messageId=null → снять все закрепы.
  */
 const pinSchema = z.object({
   messageId: z
@@ -413,14 +408,6 @@ router.post(
 
       const newPinId = req.body.messageId;
 
-      // Снимаем со старого закрепа (если был).
-      if (club.pinnedMessageId) {
-        await ChatMessage.updateOne(
-          { _id: club.pinnedMessageId },
-          { $set: { isPinned: false } }
-        );
-      }
-
       // Если новый закреп — проверяем что сообщение из этого клуба.
       if (newPinId) {
         const message = await ChatMessage.findById(newPinId)
@@ -440,22 +427,18 @@ router.post(
             400
           );
         }
-        await ChatMessage.updateOne(
-          { _id: newPinId },
-          { $set: { isPinned: true } }
-        );
       }
 
-      club.pinnedMessageId = newPinId;
-      await club.save();
+      // CH1: закреп добавляется к списку; null — снять все закрепы.
+      const ids = newPinId
+        ? await clubPins.addPin(club._id, newPinId)
+        : await clubPins.clearPins(club._id);
+      const payload = clubPins.pinPayload(ids);
 
-      // Эмитим всем в комнате клуба.
       const io = req.app.get('io');
-      emitToClub(io, club._id, 'chat:pin_changed', {
-        pinnedMessageId: newPinId ? String(newPinId) : null,
-      });
+      emitToClub(io, club._id, 'chat:pin_changed', payload);
 
-      return success(res, { pinnedMessageId: newPinId });
+      return success(res, payload);
     } catch (err) {
       return next(err);
     }
