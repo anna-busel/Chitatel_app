@@ -103,13 +103,25 @@ class ApiEndpoints {
   static String shelfItem(String id) => '/shelf/$id';
 
   /// Серия (I6/I7, 13.12.2026): GET /api/streak, POST /api/streak/read
-  /// {pages?}, POST /api/streak/photo (multipart `photo`).
+  /// {pages?}, POST /api/streak/photo (multipart `photo`, `preview`; с 18.12
+  /// фото дня публикуется в ленту).
   static const String streak = '/streak';
   static const String streakRead = '/streak/read';
   static const String streakPhoto = '/streak/photo';
 
+  /// Лента фото на Главной (H, 18.12.2026): GET /api/feed?cursor&userId,
+  /// GET /api/feed/stories, POST /api/feed (multipart: photo, preview,
+  /// caption, bookId | shelfItemId, width, height), POST /api/feed/:id/like,
+  /// DELETE /api/feed/:id. Скрыть фото Анне — POST /api/admin/feed/:id/hide.
+  static const String feed = '/feed';
+  static const String feedStories = '/feed/stories';
+  static String feedLike(String postId) => '/feed/$postId/like';
+  static String feedPost(String postId) => '/feed/$postId';
+  static String adminFeedHide(String postId) => '/admin/feed/$postId/hide';
+
   /// POST /api/reports — жалоба на контент (A1/A3, 05.11.2026).
-  /// Body: { targetType: 'review' | 'profile', targetId, reason, comment? }.
+  /// Body: { targetType: 'review' | 'profile' | 'feed_post', targetId, reason,
+  /// comment? }.
   /// Ответ: { reported: true } или { reported: true, duplicate: true }.
   static const String contentReports = '/reports';
 
