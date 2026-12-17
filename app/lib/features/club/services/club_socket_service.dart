@@ -6,6 +6,7 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 import '../../../core/network/host_switch.dart';
 import '../../../core/storage/secure_storage.dart';
 import '../models/chat_message.dart';
+import 'club_api_service.dart';
 
 /// Провайдер socket-сервиса. Singleton на всё приложение —
 /// один Socket.io подключение на сессию пользователя.
@@ -50,10 +51,13 @@ class ChatMessageDeletedEvent extends ClubSocketEvent {
 
 /// Закреплённое сообщение изменилось (или сброшено null).
 class ChatPinChangedEvent extends ClubSocketEvent {
-  const ChatPinChangedEvent(this.pinnedMessageId);
+  const ChatPinChangedEvent(this.pinnedMessageId, [this.pinnedMessageIds = const []]);
 
-  /// null если закреп снят.
+  /// Последнее закреплённое; null если закрепов нет.
   final String? pinnedMessageId;
+
+  /// CH1 (1.0.8): все закреплённые, последние первыми.
+  final List<String> pinnedMessageIds;
 }
 
 /// Реакции на сообщение изменились (4.7). Приходит полный массив reactions —
@@ -317,9 +321,9 @@ class ClubSocketService {
 
     _socket!.on('chat:pin_changed', (data) {
       if (data is Map) {
-        final id = data['pinnedMessageId'];
+        final ids = ClubApiService.pinnedIdsFromPayload(data);
         _eventsController.add(
-          ChatPinChangedEvent(id is String && id.isNotEmpty ? id : null),
+          ChatPinChangedEvent(ids.isNotEmpty ? ids.first : null, ids),
         );
       }
     });
