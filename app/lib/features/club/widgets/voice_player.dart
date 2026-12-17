@@ -38,6 +38,12 @@ class VoicePlayer extends StatefulWidget {
 class _VoicePlayerState extends State<VoicePlayer> {
   final AudioPlayer _player = AudioPlayer();
 
+  /// CH7 (1.0.8): скорость голосовых 1× / 1,5× / 2×. Одна на все голосовые
+  /// до перезапуска приложения — выбрала 1,5× и слушает подряд.
+  static double _sessionSpeed = 1.0;
+  static const List<double> _speeds = [1.0, 1.5, 2.0];
+  double _speed = _sessionSpeed;
+
   bool _loaded = false;
   bool _failed = false;
   bool _playing = false;
@@ -58,6 +64,7 @@ class _VoicePlayerState extends State<VoicePlayer> {
     try {
       await _player.setUrl(widget.url);
       _total = _player.duration ?? _total;
+      if (_speed != 1.0) await _player.setSpeed(_speed);
 
       _stateSub = _player.playerStateStream.listen((s) {
         if (!mounted) return;
@@ -100,9 +107,24 @@ class _VoicePlayerState extends State<VoicePlayer> {
     if (_playing) {
       _player.pause();
     } else {
+      // Скорость могли сменить на другом голосовом — берём общую.
+      if (_speed != _sessionSpeed) {
+        _speed = _sessionSpeed;
+        _player.setSpeed(_speed);
+      }
       _player.play();
     }
   }
+
+  void _nextSpeed() {
+    final i = _speeds.indexOf(_speed);
+    final next = _speeds[(i + 1) % _speeds.length];
+    _sessionSpeed = next;
+    setState(() => _speed = next);
+    if (_loaded) _player.setSpeed(next);
+  }
+
+  String get _speedLabel => _speed == 1.5 ? '1,5×' : '${_speed.toInt()}×';
 
   String _fmt(Duration d) {
     final mm = (d.inSeconds ~/ 60).toString().padLeft(2, '0');
@@ -186,11 +208,43 @@ class _VoicePlayerState extends State<VoicePlayer> {
           ),
         ),
         const SizedBox(width: 8),
-        Text(
-          _loaded && _playing
-              ? _fmt(_position)
-              : _fmt(Duration(seconds: widget.durationSec)),
-          style: AppTypography.micro.copyWith(color: textColor),
+        // Время и под ним скорость — столбиком, чтобы пузырь не стал шире.
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _loaded && _playing
+                  ? _fmt(_position)
+                  : _fmt(Duration(seconds: widget.durationSec)),
+              style: AppTypography.micro.copyWith(color: textColor),
+            ),
+            const SizedBox(height: 2),
+            Semantics(
+              button: true,
+              label: 'Скорость $_speedLabel',
+              child: GestureDetector(
+                onTap: _nextSpeed,
+                behavior: HitTestBehavior.opaque,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: _speed == 1.0 ? Colors.transparent : dim,
+                    border: Border.all(color: dim),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    _speedLabel,
+                    style: AppTypography.micro.copyWith(
+                      color: accent,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ],
     );
