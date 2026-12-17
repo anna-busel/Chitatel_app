@@ -10,6 +10,7 @@ import '../../../shared/widgets/book_cover_image.dart';
 import '../../../shared/widgets/fit_or_scroll.dart';
 import '../../../shared/widgets/report_sheet.dart';
 import '../../club/services/club_api_service.dart';
+import '../../feed/widgets/profile_photos.dart';
 import '../../shelf/providers/shelf_provider.dart';
 import '../../shelf/widgets/shelf_section.dart';
 import '../providers/friends_provider.dart';
@@ -349,6 +350,11 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
               ownerId: p.id,
               ownerName: p.name,
             ),
+          const SizedBox(height: 18),
+          // Фото из ленты (H, 18.12.2026): история уходит с Главной через
+          // сутки, а в профиле остаётся.
+          const SocialSectionLabel('Фото'),
+          ProfilePhotosSection(userId: p.id, isMe: p.isMe),
           const SizedBox(height: 18),
           SocialSectionLabel('Цитаты', key: _quotesKey),
           if (p.quotes.isEmpty)
