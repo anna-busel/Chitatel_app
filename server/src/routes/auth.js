@@ -16,6 +16,7 @@ const Friendship = require('../models/Friendship');
 const { deleteUserReviews } = require('../services/review.service');
 const { deleteUserShelf } = require('../services/shelf.service');
 const { deleteUserActivity } = require('../services/streak.service');
+const { deleteUserFeed } = require('../services/feed.service');
 
 const router = Router();
 
@@ -212,6 +213,9 @@ router.delete(
       await Friendship.deleteMany({ $or: [{ requesterId: userId }, { addresseeId: userId }] });
       // A4 (10.12.2026, R4): полка с фото своих книг и дневная активность серии.
       await deleteUserShelf(userId);
+      // A4 (18.12.2026, лента H): фото в ленте с файлами и лайки — до
+      // активности серии (её фото дня ссылаются на фото ленты).
+      await deleteUserFeed(userId);
       await deleteUserActivity(userId);
 
       // 3-6. Обезличиваем аккаунт и закрываем вход.
