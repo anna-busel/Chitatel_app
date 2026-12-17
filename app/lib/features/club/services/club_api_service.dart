@@ -65,9 +65,18 @@ class ChatHistoryResult {
     required this.messages,
     required this.hasMore,
     this.pinnedMessage,
+    this.pinnedMessages = const [],
+    this.mentionIds = const [],
     this.lastReadAt,
     this.lastReadMessageId,
   });
+
+  /// CH1 (1.0.8): все закреплённые, последние закреплённые первыми. Только на
+  /// первой странице. Старый сервер — пусто, тогда берём [pinnedMessage].
+  final List<ChatMessage> pinnedMessages;
+
+  /// CH5 (1.0.8): непрочитанные ответы мне и упоминания — от старых к новым.
+  final List<String> mentionIds;
 
   /// V1 (1.0.5): «прочитано до» текущего пользователя — только на первой
   /// странице. null — ещё ни разу не отмечала (или старый сервер).
@@ -315,6 +324,18 @@ class ClubApiService {
       pinned = ChatMessage.fromJson(pinnedRaw);
     }
 
+    final pinnedListRaw = data['pinnedMessages'];
+    final pinnedList = pinnedListRaw is List
+        ? pinnedListRaw
+            .whereType<Map<String, dynamic>>()
+            .map(ChatMessage.fromJson)
+            .toList(growable: false)
+        : (pinned != null ? [pinned] : const <ChatMessage>[]);
+    final mentionRaw = data['mentionIds'];
+    final mentionIds = mentionRaw is List
+        ? mentionRaw.whereType<String>().toList(growable: false)
+        : const <String>[];
+
     final lastReadRaw = data['lastReadAt'];
     final lastReadIdRaw = data['lastReadMessageId'];
 
@@ -322,6 +343,8 @@ class ClubApiService {
       messages: messages,
       hasMore: data['hasMore'] == true,
       pinnedMessage: pinned,
+      pinnedMessages: pinnedList,
+      mentionIds: mentionIds,
       lastReadAt:
           lastReadRaw is String ? DateTime.tryParse(lastReadRaw) : null,
       lastReadMessageId: lastReadIdRaw is String && lastReadIdRaw.isNotEmpty
@@ -534,7 +557,7 @@ class ClubApiService {
   /// chat:pin_changed по WS — баннер закрепа обновится у всех.
   ///
   /// Бросает DioException FORBIDDEN если не админ, NOT_FOUND если сообщения нет.
-  Future<String?> pinMessage({
+  Future<List<String>> pinMessage({
     required String clubMonthId,
     required String messageId,
     required bool pinned,
@@ -545,8 +568,59 @@ class ClubApiService {
     );
     final body = response.data as Map<String, dynamic>;
     final data = body['data'] as Map<String, dynamic>;
+    return pinnedIdsFromPayload(data);
+  }
+
+  /// CH1: id закреплённых из ответа /pin и события chat:pin_changed —
+  /// последние первыми. Старый сервер шлёт только pinnedMessageId.
+  static List<String> pinnedIdsFromPayload(Map<dynamic, dynamic> data) {
+    final list = data['pinnedMessageIds'];
+    if (list is List) {
+      return list.whereType<String>().where((s) => s.isNotEmpty).toList();
+    }
     final id = data['pinnedMessageId'];
-    return (id is String && id.isNotEmpty) ? id : null;
+    return (id is String && id.isNotEmpty) ? [id] : <String>[];
+  }
+
+  /// CH4: поиск по чату месяца клуба. [filter]: all | anna | photo | voice.
+  /// Новые первыми, страницы по 30, [before] — createdAt последнего.
+  Future<ChatHistoryResult> searchChat({
+    required String clubMonthId,
+    String query = '',
+    String filter = 'all',
+    DateTime? before,
+    int limit = 30,
+  }) async {
+    final params = <String, dynamic>{'filter': filter, 'limit': limit};
+    if (query.trim().isNotEmpty) params['q'] = query.trim();
+    if (before != null) params['before'] = before.toUtc().toIso8601String();
+    final response = await _api.dio.get(
+      ApiEndpoints.clubChatSearch(clubMonthId),
+      queryParameters: params,
+    );
+    final body = response.data as Map<String, dynamic>;
+    final data = body['data'] as Map<String, dynamic>;
+    final raw = data['messages'];
+    final messages = raw is List
+        ? raw
+            .whereType<Map<String, dynamic>>()
+            .map(ChatMessage.fromJson)
+            .toList(growable: false)
+        : const <ChatMessage>[];
+    return ChatHistoryResult(messages: messages, hasMore: data['hasMore'] == true);
+  }
+
+  /// CH2: клуб сообщения по ссылке. null — нет доступа, удалено или не найдено.
+  Future<String?> locateMessage(String messageId) async {
+    try {
+      final response = await _api.dio.get(ApiEndpoints.clubChatLocate(messageId));
+      final body = response.data as Map<String, dynamic>;
+      final data = body['data'] as Map<String, dynamic>;
+      final id = data['clubMonthId'];
+      return id is String && id.isNotEmpty ? id : null;
+    } on DioException {
+      return null;
+    }
   }
 
   /// Отметить сообщения прочитанными (4.11). Фоновая метрика для Анны —
