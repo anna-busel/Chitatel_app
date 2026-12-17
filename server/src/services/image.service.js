@@ -178,6 +178,19 @@ function relativeStreakPath(userId, fileName) {
   return path.posix.join('streak', String(userId), fileName);
 }
 
+/**
+ * Папка фото ленты (UPDATES-PLAN H2, 18.12.2026): <AUDIO_BASE_PATH>/feed/<userId>/.
+ * Полное фото и превью лежат рядом. Удаляется целиком вместе с аккаунтом (A4).
+ */
+function feedDir(userId) {
+  return path.join(config.audio.basePath, 'feed', String(userId));
+}
+
+/** Относительный путь фото ленты: 'feed/<userId>/<file>'. */
+function relativeFeedPath(userId, fileName) {
+  return path.posix.join('feed', String(userId), fileName);
+}
+
 /** Абсолютный путь файла по относительному (от AUDIO_BASE_PATH). */
 function absoluteImagePath(relPath) {
   return path.join(config.audio.basePath, relPath);
@@ -249,6 +262,8 @@ module.exports = {
   relativeShelfPath,
   streakDir,
   relativeStreakPath,
+  feedDir,
+  relativeFeedPath,
   absoluteImagePath,
   generateImageFileName,
   generateImageSignedUrl,
