@@ -2,25 +2,25 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
 import '../../../core/constants/app_spacing.dart';
 import '../../../core/network/network_error.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/plural.dart';
 import '../../../shared/widgets/fit_or_scroll.dart';
+import '../../feed/feed_actions.dart';
 import '../providers/streak_provider.dart';
 import '../services/streak_service.dart';
 
 /// Экран серии (UPDATES-PLAN I6/I7, 13.12.2026; макеты «Серия» и «Начните
 /// серию»).
 ///
-/// День засчитывают фото книги (одно в день, новое заменяет прежнее) или
-/// «Сегодня читала», страницы по желанию (Анна 13.12: чтобы в серии могли
-/// участвовать все, и без подписки). Сверху число дней подряд, лучшая серия
-/// и заморозки, ниже — отметка за сегодня и календарь за 30 дней. При первом
-/// засчитанном за день — поздравление «N-й день», особое на 7, 30 и 100.
-/// Фото дня до ленты (R4.5) видит только сама участница.
+/// День засчитывают фото книги или «Сегодня читала», страницы по желанию
+/// (Анна 13.12: чтобы в серии могли участвовать все, и без подписки). Сверху
+/// число дней подряд, лучшая серия и заморозки, ниже — отметка за сегодня и
+/// календарь за 30 дней. При первом засчитанном за день — поздравление
+/// «N-й день», особое на 7, 30 и 100. С 18.12 фото дня публикуется в ленту на
+/// Главной (H7); на экране — последнее фото дня.
 class StreakScreen extends ConsumerStatefulWidget {
   const StreakScreen({super.key});
 
@@ -29,7 +29,6 @@ class StreakScreen extends ConsumerStatefulWidget {
 }
 
 class _StreakScreenState extends ConsumerState<StreakScreen> {
-  final _picker = ImagePicker();
   bool _busy = false;
 
   @override
@@ -55,59 +54,14 @@ class _StreakScreenState extends ConsumerState<StreakScreen> {
     }
   }
 
+  /// Фото дня (I7 + H7): «Камера или галерея» → экран фото с подписью →
+  /// фото уходит в ленту и засчитывает день.
   Future<void> _takePhoto() async {
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      backgroundColor: AppColors.background,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: SheetScroll(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox(height: 8),
-              ListTile(
-                leading: const Icon(Icons.photo_camera_outlined,
-                    color: AppColors.terracotta),
-                title: Text('Сделать фото', style: AppTypography.body),
-                onTap: () => Navigator.of(ctx).pop(ImageSource.camera),
-              ),
-              ListTile(
-                leading: const Icon(Icons.photo_library_outlined,
-                    color: AppColors.terracotta),
-                title: Text('Выбрать из галереи', style: AppTypography.body),
-                onTap: () => Navigator.of(ctx).pop(ImageSource.gallery),
-              ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (source == null || !mounted) return;
-    XFile? picked;
-    try {
-      picked = await _picker.pickImage(
-        source: source,
-        maxWidth: 1400,
-        maxHeight: 1400,
-        imageQuality: 85,
-      );
-    } catch (_) {
-      if (mounted) _snack('Не удалось открыть фото', error: true);
-      return;
-    }
-    if (picked == null || !mounted) return;
     setState(() => _busy = true);
     try {
-      final r = await ref.read(streakProvider.notifier).uploadPhoto(picked.path);
-      await _afterMark(r);
-    } catch (e) {
-      if (mounted) {
-        _snack(userMessageFor(e, fallback: 'Не удалось загрузить фото'), error: true);
-      }
+      final r = await openNewPost(context, ref, forStreak: true);
+      final mark = r?.streak;
+      if (mark != null) await _afterMark(mark);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -367,7 +321,7 @@ class _TodayCard extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'Фото дня видите только вы',
+              'Фото дня опубликовано в ленте на Главной',
               style: AppTypography.small.copyWith(color: AppColors.textMetadata),
             ),
           ],
@@ -390,7 +344,7 @@ class _TodayCard extends StatelessWidget {
               ),
               onPressed: onPhoto,
               icon: const Icon(Icons.photo_camera_outlined),
-              label: Text(photo == null ? 'Сфотографировать книгу' : 'Заменить фото'),
+              label: Text(photo == null ? 'Сфотографировать книгу' : 'Добавить ещё фото'),
             ),
             if (!counted) ...[
               const SizedBox(height: 10),

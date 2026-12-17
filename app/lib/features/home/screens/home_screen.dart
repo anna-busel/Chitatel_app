@@ -10,6 +10,9 @@ import '../../../shared/widgets/error_view.dart';
 import '../../../shared/widgets/no_connection.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../diary/widgets/quote_sheet.dart';
+import '../../feed/providers/feed_provider.dart';
+import '../../feed/widgets/home_feed.dart';
+import '../../feed/widgets/stories_row.dart';
 import '../../payments/screens/paywall_screen.dart';
 import '../../payments/season_window.dart';
 import '../providers/home_banners_provider.dart';
@@ -24,8 +27,13 @@ import '../widgets/popular_books_section.dart';
 /// Главная страница. MASTER 4.9.
 ///
 /// Структура (сверху вниз):
-///   Шапка → Клуб месяца [+ баннеры каруселью] → [Полоска сезона] → Мысль дня → Бесплатные разборы →
-///   [Продолжить слушать] → Популярные
+///   Шапка → [Истории] → Клуб месяца [+ баннеры каруселью] → [Полоска сезона] → Мысль дня →
+///   Бесплатные разборы → [Продолжить слушать] → Популярные → Лента фото
+///
+/// Лента фото (UPDATES-PLAN H, 18.12.2026): ряд историй под шапкой и лента
+/// карточек внизу — только после входа (H6); гостю внизу приглашение войти.
+/// Экран — CustomScrollView: карточки ленты строятся по мере прокрутки, у
+/// конца подгружается следующая страница.
 ///
 /// ⚠️ 13.07.2026 — «МОЙ ПРОГРЕСС» ЗАМЕНЁН НА «ПРОДОЛЖИТЬ СЛУШАТЬ».
 /// Старая карточка (ProgressCard, Фаза 2) была МЁРТВОЙ: всегда писала «Начните
@@ -63,6 +71,8 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final homeAsync = ref.watch(homeProvider);
+    final isAuthed =
+        ref.watch(authProvider.select((s) => s.status)) == AuthStatus.authenticated;
     // Ошибка баннеров не ломает главную — провайдер отдаёт [] вместо ошибки;
     // при обновлении остаётся прошлый список (valueOrNull), без мигания.
     final banners = ref.watch(homeBannersProvider).valueOrNull ?? const [];
@@ -84,45 +94,70 @@ class HomeScreen extends ConsumerWidget {
                       await Future.wait<Object?>([
                         ref.read(homeProvider.future),
                         ref.read(homeBannersProvider.future),
+                        if (isAuthed) ref.read(feedProvider.notifier).refresh(),
+                        if (isAuthed) ref.read(storiesProvider.notifier).load(),
                       ]);
                     },
                     color: AppColors.terracotta,
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      // Нижний отступ увеличен под FAB — чтобы карандаш не
-                      // перекрывал последний блок ленты.
-                      padding: const EdgeInsets.only(top: 8, bottom: 96),
-                      children: [
-                        HomeCarousel(
-                          clubBook: data.clubBook,
-                          clubMonthLabel: data.clubMonthLabel,
-                          banners: banners,
-                        ),
-                        if (seasonText != null) ...[
-                          const SizedBox(height: 10),
-                          _SeasonHomeBanner(
-                            text: seasonText,
-                            onTap: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => const PaywallScreen(),
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: (n) {
+                        if (isAuthed) HomeFeedSliver.loadMoreIfNeeded(ref, n.metrics);
+                        return false;
+                      },
+                      child: CustomScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        slivers: [
+                          SliverPadding(
+                            padding: const EdgeInsets.only(top: 8),
+                            sliver: SliverList(
+                              delegate: SliverChildListDelegate([
+                                if (isAuthed) ...[
+                                  const StoriesRow(),
+                                  const SizedBox(height: 8),
+                                ],
+                                HomeCarousel(
+                                  clubBook: data.clubBook,
+                                  clubMonthLabel: data.clubMonthLabel,
+                                  banners: banners,
                                 ),
-                              );
-                            },
+                                if (seasonText != null) ...[
+                                  const SizedBox(height: 10),
+                                  _SeasonHomeBanner(
+                                    text: seasonText,
+                                    onTap: () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => const PaywallScreen(),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ],
+                                const SizedBox(height: 20),
+                                if (data.dailyQuote != null) ...[
+                                  DailyQuoteCard(quote: data.dailyQuote!),
+                                  const SizedBox(height: 24),
+                                ],
+                                FreeBooksSection(books: data.freeBooks),
+                                if (data.freeBooks.isNotEmpty) const SizedBox(height: 24),
+                                // Сама решает, показываться ли: играющий в плеере
+                                // разбор или начатый по данным сервера (отступ внутри).
+                                ContinueListeningCard(item: data.continueListening),
+                                PopularBooksSection(books: data.popularBooks),
+                                if (!isAuthed) ...[
+                                  const SizedBox(height: 24),
+                                  const HomeFeedGuestCard(),
+                                ],
+                                const SizedBox(height: 24),
+                              ]),
+                            ),
                           ),
+                          if (isAuthed) const HomeFeedSliver(),
+                          // Нижний отступ под FAB — чтобы карандаш не перекрывал
+                          // последнюю карточку.
+                          const SliverToBoxAdapter(child: SizedBox(height: 96)),
                         ],
-                        const SizedBox(height: 20),
-                        if (data.dailyQuote != null) ...[
-                          DailyQuoteCard(quote: data.dailyQuote!),
-                          const SizedBox(height: 24),
-                        ],
-                        FreeBooksSection(books: data.freeBooks),
-                        if (data.freeBooks.isNotEmpty) const SizedBox(height: 24),
-                        // Сама решает, показываться ли: играющий в плеере
-                        // разбор или начатый по данным сервера (отступ внутри).
-                        ContinueListeningCard(item: data.continueListening),
-                        PopularBooksSection(books: data.popularBooks),
-                      ],
+                      ),
                     ),
                   ),
                   loading: () => const HomeShimmer(),
