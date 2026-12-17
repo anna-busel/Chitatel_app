@@ -46,6 +46,7 @@ import '../../features/profile/screens/blocked_users_screen.dart';
 import '../../features/profile/screens/delete_account_screen.dart';
 import '../../features/profile/screens/change_password_screen.dart';
 import '../../features/profile/screens/purchase_email_screen.dart';
+import '../../features/club/screens/message_link_screen.dart';
 import '../../features/shelf/screens/add_shelf_book_screen.dart';
 import '../../features/social/screens/friends_screen.dart';
 import '../../features/social/screens/user_profile_screen.dart';
@@ -216,6 +217,14 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
 
       // — Экраны без tab bar —
+      // CH2 (1.0.8): ссылка на сообщение чата клуба — найти клуб и открыть чат.
+      GoRoute(
+        path: Routes.messageLinkPath,
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => MessageLinkScreen(
+          messageId: state.pathParameters['messageId'] ?? '',
+        ),
+      ),
       GoRoute(
         path: Routes.bookPath,
         parentNavigatorKey: _rootNavigatorKey,
@@ -439,6 +448,8 @@ bool _authRequiresAccount(String location) {
   if (location.startsWith('/analysis/')) return true;
   // Профиль участницы — только после регистрации (решение Анны 26.10).
   if (location.startsWith('/user/')) return true;
+  // Ссылка на сообщение клуба (CH2) — чат только после входа.
+  if (location.startsWith('/m/')) return true;
   return false;
 }
 
