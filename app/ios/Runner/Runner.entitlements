@@ -13,5 +13,14 @@
 	<array>
 		<string>Default</string>
 	</array>
+	<!-- CH2 (1.0.8): ссылки на сообщения чата https://api.chitatel.app/m/<id>
+	     открывают приложение (Universal Links). Файл проверки домена отдаёт
+	     сервер: /.well-known/apple-app-site-association (routes/app-links.js).
+	     ⚠️ У App ID app.chitatel.ios должна быть включена возможность
+	     Associated Domains, иначе подпись сборки не пройдёт. -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:api.chitatel.app</string>
+	</array>
 </dict>
 </plist>
