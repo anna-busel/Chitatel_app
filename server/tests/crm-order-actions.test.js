@@ -620,7 +620,8 @@ describe('POST /orders — новый заказ (D6)', () => {
     expect(String(created.managerId)).toBe(MM);
     const days = (new Date(created.deadline).getTime() - before) / 864e5;
     expect(days).toBeGreaterThan(6.9);
-    expect(days).toBeLessThan(7.1);
+    // Срок — конец дня по Москве (16.12.2026, utils/msk.js): от 7 до 8 суток.
+    expect(days).toBeLessThan(8.01);
     expect(entitlement.grantClubMonths).not.toHaveBeenCalled();
     expect(r.body.data.num).toBe(5001);
     expect(CrmEvent.create).toHaveBeenCalledWith(expect.objectContaining({ clientId: CID, text: expect.stringMatching(/Заказ №5001 создан/) }));
