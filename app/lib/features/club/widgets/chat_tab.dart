@@ -16,6 +16,7 @@ import '../../../shared/widgets/error_view.dart';
 import '../models/chat_message.dart';
 import '../models/club_access.dart';
 import '../models/club_month.dart';
+import '../providers/chat_jump_provider.dart';
 import '../providers/club_provider.dart';
 import '../providers/club_unread_provider.dart';
 import '../services/block_service.dart';
@@ -25,6 +26,8 @@ import 'ask_question_sheet.dart';
 import 'chat_message_bubble.dart';
 import 'chat_input.dart';
 import 'chat_questions_sheet.dart';
+import '../screens/message_link_screen.dart';
+import 'pinned_list_sheet.dart';
 import 'pinned_message_banner.dart';
 
 /// Подпись разделителя даты: «Сегодня» / «Вчера» / «5 июня» (+год для прошлых).
@@ -138,8 +141,16 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
   final List<ChatMessage> _messages = [];
 
   String? _currentUserId;
-  String? _pinnedMessageId;
-  ChatMessage? _pinnedMessage;
+  /// CH1 (1.0.8): закреплённые, последние закреплённые первыми.
+  List<ChatMessage> _pins = const [];
+
+  /// Какое закреплённое сейчас на плашке (индекс в [_pins]). Нажатие на
+  /// плашку ведёт к нему и переключает на следующее (более раннее), как в
+  /// Telegram.
+  int _pinCursor = 0;
+
+  /// CH5 (1.0.8): непрочитанные ответы мне и упоминания, от старых к новым.
+  List<String> _mentionIds = const [];
   ChatMessage? _replyingTo;
   List<MentionableUser> _mentionable = const [];
   bool _isAdmin = false;
@@ -166,6 +177,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
   ChatMessage? _pendingDeleteMessage;
   int _pendingDeleteIndex = -1;
   bool _pendingDeleteWasPinned = false;
+  List<ChatMessage> _pendingDeletePins = const [];
 
   String? _highlightedMessageId;
   Timer? _highlightTimer;
@@ -207,7 +219,6 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _pinnedMessageId = widget.club.pinnedMessageId;
     _scrollController.addListener(_onScroll);
     widget.tabController?.addListener(_onTabChanged);
     _bootstrap();
@@ -406,8 +417,10 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
         _lastReadMessageId = history.lastReadMessageId;
         _firstUnreadId = _findFirstUnreadId();
         _hasMoreAfter = false;
-        _pinnedMessage = history.pinnedMessage;
-        _pinnedMessageId = history.pinnedMessage?.id ?? _pinnedMessageId;
+        _setPins(history.pinnedMessages);
+        _mentionIds = history.mentionIds
+            .where((id) => !_locallyDeletedIds.contains(id))
+            .toList();
         _mentionable = mentionable;
         _adminIds
           ..clear()
@@ -417,6 +430,14 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
         _isLoading = false;
       });
 
+      // CH2/CH4: открыли по ссылке или из поиска — к этому сообщению.
+      final jump = ref.read(chatJumpRequestProvider);
+      if (jump != null && jump.clubMonthId == widget.club.id) {
+        ref.read(chatJumpRequestProvider.notifier).state = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _jumpToMessage(jump.messageId);
+        });
+      } else
       // V3: есть новые — к первому непрочитанному; нет — лента и так внизу.
       if (_firstUnreadId != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -449,8 +470,12 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
       if (_blockedIds.contains(event.message.author.id)) return;
       if (_messages.any((m) => m.id == event.message.id)) return;
       final isMine = event.message.isMine(_currentUserId);
+      final mentionsMe = !isMine && _isReplyOrMentionToMe(event.message);
       setState(() {
         _messages.insert(0, event.message);
+        if (mentionsMe && !_mentionIds.contains(event.message.id)) {
+          _mentionIds = [..._mentionIds, event.message.id];
+        }
         // У Анны: новый вопрос → +1 на кнопке «Вопросы».
         if (_isAnna && event.message.isQuestion && !isMine) {
           _newQuestionsCount += 1;
@@ -461,27 +486,11 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
     } else if (event is ChatMessageHiddenEvent) {
       setState(() {
         _messages.removeWhere((m) => m.id == event.messageId);
-        if (_pinnedMessageId == event.messageId) {
-          _pinnedMessageId = null;
-          _pinnedMessage = null;
-        }
+        _removePinLocal(event.messageId);
+        _mentionIds = _mentionIds.where((id) => id != event.messageId).toList();
       });
     } else if (event is ChatPinChangedEvent) {
-      setState(() {
-        _pinnedMessageId = event.pinnedMessageId;
-        if (event.pinnedMessageId == null) {
-          _pinnedMessage = null;
-        } else {
-          ChatMessage? found;
-          for (final m in _messages) {
-            if (m.id == event.pinnedMessageId) {
-              found = m;
-              break;
-            }
-          }
-          if (found != null) _pinnedMessage = found;
-        }
-      });
+      _applyPinIds(event.pinnedMessageIds);
     } else if (event is ChatReactionUpdatedEvent) {
       final idx = _messages.indexWhere((m) => m.id == event.messageId);
       if (idx != -1) {
@@ -495,16 +504,18 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
       if (idx != -1) {
         setState(() => _messages[idx] = event.message);
       }
-      if (_pinnedMessageId == event.message.id) {
-        setState(() => _pinnedMessage = event.message);
+      if (_isPinnedId(event.message.id)) {
+        setState(() {
+          _pins = [
+            for (final p in _pins) p.id == event.message.id ? event.message : p,
+          ];
+        });
       }
     } else if (event is ChatMessageDeletedEvent) {
       setState(() {
         _messages.removeWhere((m) => m.id == event.messageId);
-        if (_pinnedMessageId == event.messageId) {
-          _pinnedMessageId = null;
-          _pinnedMessage = null;
-        }
+        _removePinLocal(event.messageId);
+        _mentionIds = _mentionIds.where((id) => id != event.messageId).toList();
       });
     } else if (event is ConnectedEvent) {
       // Первое подключение — историю уже загрузил _bootstrap.
@@ -544,11 +555,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
 
       setState(() {
         _messages.insertAll(0, missed);
-        final pinned = history.pinnedMessage;
-        if (pinned != null) {
-          _pinnedMessage = pinned;
-          _pinnedMessageId = pinned.id;
-        }
+        _setPins(history.pinnedMessages);
       });
       _scheduleMarkRead();
     } catch (_) {
@@ -701,6 +708,15 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
       if (advance) {
         _lastReadAt = newest!.createdAt;
         _lastReadMessageId = newest.id;
+        // CH5: ответы и упоминания, до которых долистала, уже прочитаны.
+        final readAt = newest.createdAt;
+        final left = _mentionIds.where((id) {
+          final m = _messageById(id);
+          return m == null || m.createdAt.isAfter(readAt);
+        }).toList();
+        if (left.length != _mentionIds.length) {
+          setState(() => _mentionIds = left);
+        }
       }
     }
 
@@ -786,8 +802,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
         _hasMoreAfter = false;
         _isLoadingAfter = false;
         _showJumpDown = false;
-        _pinnedMessage = history.pinnedMessage;
-        _pinnedMessageId = history.pinnedMessage?.id ?? _pinnedMessageId;
+        _setPins(history.pinnedMessages);
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scrollController.hasClients) {
@@ -810,7 +825,154 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
     _scrollToBottom();
   }
 
-  void _scrollToPinned() => _jumpToMessage(_pinnedMessageId);
+  /* ---------------- CH1: несколько закреплённых ---------------- */
+
+  ChatMessage? get _shownPin =>
+      _pins.isEmpty ? null : _pins[_pinCursor.clamp(0, _pins.length - 1)];
+
+  bool _isPinnedId(String id) => _pins.any((m) => m.id == id);
+
+  /// Новый список закрепов (последние первыми). Флаг isPinned у сообщений в
+  /// ленте — по списку (от него зависит «Закрепить/Открепить» в меню).
+  void _setPins(List<ChatMessage> pins) {
+    final visible = _visible(pins).toList();
+    final ids = visible.map((m) => m.id).toSet();
+    final shownId = _shownPin?.id;
+    _pins = visible;
+    final keep = shownId == null ? -1 : visible.indexWhere((m) => m.id == shownId);
+    _pinCursor = keep >= 0 ? keep : 0;
+    for (var i = 0; i < _messages.length; i++) {
+      final m = _messages[i];
+      final pinned = ids.contains(m.id);
+      if (m.isPinned != pinned) _messages[i] = m.copyWith(isPinned: pinned);
+    }
+  }
+
+  void _removePinLocal(String id) {
+    if (_isPinnedId(id)) _setPins(_pins.where((m) => m.id != id).toList());
+  }
+
+  /// Пришли id закрепов (ответ /pin или сокет): берём сообщения из ленты и
+  /// прежнего списка; если какого-то нет — перечитываем закрепы с сервера.
+  Future<void> _applyPinIds(List<String> ids) async {
+    final known = <String, ChatMessage>{
+      for (final m in _pins) m.id: m,
+      for (final m in _messages) m.id: m,
+    };
+    if (ids.every(known.containsKey)) {
+      if (!mounted) return;
+      setState(() => _setPins([for (final id in ids) known[id]!]));
+      return;
+    }
+    try {
+      final history = await ref
+          .read(clubApiServiceProvider)
+          .fetchChatHistory(clubMonthId: widget.club.id, limit: 1);
+      if (!mounted) return;
+      setState(() => _setPins(history.pinnedMessages));
+    } catch (_) {
+      // Молча: плашка обновится при следующем входе в чат.
+    }
+  }
+
+  /// Нажатие на плашку: к показанному закрепу, а плашка — на следующий
+  /// (более ранний); после самого раннего снова последний.
+  void _onPinBannerTap() {
+    final pin = _shownPin;
+    if (pin == null) return;
+    _jumpToMessage(pin.id);
+    if (_pins.length > 1) {
+      setState(() => _pinCursor = (_pinCursor + 1) % _pins.length);
+    }
+  }
+
+  Future<void> _openPinnedList() async {
+    final id = await showPinnedListSheet(
+      context,
+      pins: _pins,
+      isAdmin: _isAdmin,
+      onUnpin: (messageId) => _togglePin(messageId, false),
+    );
+    if (id != null && mounted) {
+      final idx = _pins.indexWhere((m) => m.id == id);
+      if (idx >= 0) setState(() => _pinCursor = idx);
+      _jumpToMessage(id);
+    }
+  }
+
+  /* ---------------- CH5: ответы мне и упоминания ---------------- */
+
+  bool _isReplyOrMentionToMe(ChatMessage m) {
+    final me = _currentUserId;
+    if (me == null) return false;
+    if (m.mentions.contains(me)) return true;
+    final parentId = m.replyToId;
+    if (parentId == null || parentId.isEmpty) return false;
+    for (final p in _messages) {
+      if (p.id == parentId) return p.isMine(me);
+    }
+    return false;
+  }
+
+  void _jumpToNextMention() {
+    if (_mentionIds.isEmpty) return;
+    final id = _mentionIds.first;
+    setState(() => _mentionIds = _mentionIds.sublist(1));
+    _jumpToMessage(id);
+  }
+
+  /* ---------------- CH2/CH3: копировать и ссылка ---------------- */
+
+  void _copyText(ChatMessage m) {
+    Clipboard.setData(ClipboardData(text: m.text));
+    _showInfo('Текст скопирован');
+  }
+
+  void _copyLink(ChatMessage m) {
+    Clipboard.setData(ClipboardData(text: clubMessageLink(m.id)));
+    _showInfo('Ссылка скопирована');
+  }
+
+  void _showInfo(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(text),
+        duration: const Duration(seconds: 2),
+        backgroundColor: AppColors.textPrimary,
+        behavior: SnackBarBehavior.floating,
+      ));
+  }
+
+  /// Превью для карточки ссылки: сообщение из ленты или закрепов.
+  ChatMessage? _messageById(String id) {
+    for (final m in _messages) {
+      if (m.id == id) return m;
+    }
+    for (final m in _pins) {
+      if (m.id == id) return m;
+    }
+    return null;
+  }
+
+  /// Тап по ссылке на сообщение: этот клуб — переход в ленте; другой — через
+  /// поиск клуба сообщения (как ссылка снаружи).
+  Future<void> _openMessageLink(String messageId) async {
+    if (_messageById(messageId) != null) {
+      _jumpToMessage(messageId);
+      return;
+    }
+    final clubId =
+        await ref.read(clubApiServiceProvider).locateMessage(messageId);
+    if (!mounted) return;
+    if (clubId == null) {
+      _showInfo('Сообщение недоступно');
+    } else if (clubId == widget.club.id) {
+      _jumpToMessage(messageId);
+    } else {
+      await openClubMessage(ref, GoRouter.of(context), messageId);
+    }
+  }
 
   /// ТОЧНЫЙ переход к сообщению, которое уже есть в ленте.
   ///
@@ -1123,7 +1285,8 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
 
     _pendingDeleteMessage = message;
     _pendingDeleteIndex = idx;
-    _pendingDeleteWasPinned = _pinnedMessageId == messageId;
+    _pendingDeleteWasPinned = _isPinnedId(messageId);
+    _pendingDeletePins = _pins;
 
     // Пометка живёт в ПРОВАЙДЕРЕ — переживёт уход с экрана и обратно, поэтому
     // сообщение не «воскреснет» из истории, пока DELETE в пути.
@@ -1131,10 +1294,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
 
     setState(() {
       _messages.removeAt(idx);
-      if (_pendingDeleteWasPinned) {
-        _pinnedMessageId = null;
-        _pinnedMessage = null;
-      }
+      if (_pendingDeleteWasPinned) _removePinLocal(messageId);
     });
 
     _deleteTimer?.cancel();
@@ -1178,10 +1338,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
     setState(() {
       final insertAt = _pendingDeleteIndex.clamp(0, _messages.length);
       _messages.insert(insertAt, message);
-      if (_pendingDeleteWasPinned) {
-        _pinnedMessageId = message.id;
-        _pinnedMessage = message;
-      }
+      if (_pendingDeleteWasPinned) _setPins(_pendingDeletePins);
     });
 
     _pendingDeleteMessage = null;
@@ -1242,27 +1399,15 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
   Future<void> _togglePin(String messageId, bool pin) async {
     try {
       final api = ref.read(clubApiServiceProvider);
-      await api.pinMessage(
+      final ids = await api.pinMessage(
         clubMonthId: widget.club.id,
         messageId: messageId,
         pinned: pin,
       );
       if (mounted) {
-        setState(() {
-          _pinnedMessageId = pin ? messageId : null;
-          if (pin) {
-            ChatMessage? found;
-            for (final m in _messages) {
-              if (m.id == messageId) {
-                found = m;
-                break;
-              }
-            }
-            _pinnedMessage = found;
-          } else {
-            _pinnedMessage = null;
-          }
-        });
+        await _applyPinIds(ids);
+        // Только что закреплённое — на плашку.
+        if (pin && mounted) setState(() => _pinCursor = 0);
       }
     } on DioException catch (e) {
       if (!mounted) return;
@@ -1544,10 +1689,7 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
 
       setState(() {
         _messages.removeWhere((m) => m.author.id == userId);
-        if (_pinnedMessage != null && _pinnedMessage!.author.id == userId) {
-          _pinnedMessage = null;
-          _pinnedMessageId = null;
-        }
+        _setPins(_pins.where((m) => m.author.id != userId).toList());
         if (_replyingTo != null && _replyingTo!.author.id == userId) {
           _replyingTo = null;
         }
@@ -1644,6 +1786,15 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    // CH2/CH4: запрос перехода (поиск, ссылка), пока чат уже открыт.
+    ref.listen<ChatJumpRequest?>(chatJumpRequestProvider, (_, next) {
+      if (next == null || next.clubMonthId != widget.club.id || _isLoading) {
+        return;
+      }
+      ref.read(chatJumpRequestProvider.notifier).state = null;
+      _jumpToMessage(next.messageId);
+    });
+
     // Подписка на блок-лист и на список удалённых мной: если они изменились
     // (например, разблокировали в профиле) — лента перерисуется.
     ref.watch(blockedIdsProvider);
@@ -1674,15 +1825,9 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
       );
     }
 
-    ChatMessage? pinned = _pinnedMessage;
-    if (pinned == null && _pinnedMessageId != null) {
-      for (final m in _messages) {
-        if (m.id == _pinnedMessageId) {
-          pinned = m;
-          break;
-        }
-      }
-    }
+    final pinned = _shownPin;
+    final unreadBelow =
+        ref.watch(clubUnreadProvider).forClub(widget.club.id);
 
     return Container(
       color: AppColors.background,
@@ -1691,7 +1836,10 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
           if (pinned != null)
             PinnedMessageBanner(
               message: pinned,
-              onTap: _scrollToPinned,
+              index: _pinCursor.clamp(0, _pins.length - 1),
+              total: _pins.length,
+              onTap: _onPinBannerTap,
+              onShowAll: _openPinnedList,
             ),
           Expanded(
             child: Stack(
@@ -1774,6 +1922,10 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
                               onPinToggle: _isAdmin
                                   ? (pin) => _togglePin(m.id, pin)
                                   : null,
+                              onCopy: () => _copyText(m),
+                              onCopyLink: () => _copyLink(m),
+                              onMessageLinkTap: _openMessageLink,
+                              linkPreviewFor: _messageById,
                             );
 
                             // V3: плашка «Новые сообщения» над первым
@@ -1830,13 +1982,29 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
                     ),
                   ),
 
-                if (_showJumpDown)
+                if (_showJumpDown || _mentionIds.isNotEmpty)
                   Positioned(
                     right: 16,
                     bottom: 16,
-                    child: _JumpDownButton(
-                      onTap: _jumpToBottom,
-                      hasNewer: _hasMoreAfter,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // CH5: «@» — к следующему ответу мне / упоминанию.
+                        if (_mentionIds.isNotEmpty)
+                          _MentionsButton(
+                            count: _mentionIds.length,
+                            onTap: _jumpToNextMention,
+                          ),
+                        if (_mentionIds.isNotEmpty && _showJumpDown)
+                          const SizedBox(height: 10),
+                        if (_showJumpDown)
+                          _JumpDownButton(
+                            onTap: _jumpToBottom,
+                            hasNewer: _hasMoreAfter,
+                            // CH6: сколько новых ниже, вместо точки.
+                            count: unreadBelow,
+                          ),
+                      ],
                     ),
                   ),
               ],
@@ -1913,46 +2081,138 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
 
 /// Плавающая кнопка «вниз».
 class _JumpDownButton extends StatelessWidget {
-  const _JumpDownButton({required this.onTap, required this.hasNewer});
+  const _JumpDownButton({
+    required this.onTap,
+    required this.hasNewer,
+    this.count = 0,
+  });
   final VoidCallback onTap;
   final bool hasNewer;
 
+  /// CH6 (1.0.8): сколько новых сообщений ниже. 0 — без числа (точка, если
+  /// ниже ещё не загружено).
+  final int count;
+
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.cardBackground,
-      shape: const CircleBorder(),
-      elevation: 3,
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              const Icon(
-                Icons.keyboard_arrow_down,
-                color: AppColors.textSecondary,
-                size: 26,
+    return _RoundChatButton(
+      onTap: onTap,
+      semanticLabel: count > 0 ? 'Вниз, новых: $count' : 'Вниз',
+      badge: count > 0 ? (count > 99 ? '99+' : '$count') : null,
+      dot: count == 0 && hasNewer,
+      child: const Icon(
+        Icons.keyboard_arrow_down,
+        color: AppColors.textSecondary,
+        size: 26,
+      ),
+    );
+  }
+}
+
+/// CH5 (1.0.8): «@» — непрочитанные ответы мне и упоминания.
+class _MentionsButton extends StatelessWidget {
+  const _MentionsButton({required this.count, required this.onTap});
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return _RoundChatButton(
+      onTap: onTap,
+      semanticLabel: 'Ответы вам и упоминания: $count',
+      badge: count > 99 ? '99+' : '$count',
+      child: Text(
+        '@',
+        style: AppTypography.bodyLargeMedium.copyWith(
+          color: AppColors.terracotta,
+          fontSize: 19,
+          fontWeight: FontWeight.w700,
+          height: 1.0,
+        ),
+      ),
+    );
+  }
+}
+
+/// Круглая кнопка над полем ввода (вниз, «@») со счётчиком в углу.
+class _RoundChatButton extends StatelessWidget {
+  const _RoundChatButton({
+    required this.onTap,
+    required this.child,
+    required this.semanticLabel,
+    this.badge,
+    this.dot = false,
+  });
+  final VoidCallback onTap;
+  final Widget child;
+  final String semanticLabel;
+  final String? badge;
+  final bool dot;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Material(
+            color: AppColors.cardBackground,
+            shape: const CircleBorder(),
+            elevation: 3,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: onTap,
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(child: child),
               ),
-              if (hasNewer)
-                Positioned(
-                  top: 6,
-                  right: 6,
-                  child: Container(
-                    width: 9,
-                    height: 9,
-                    decoration: const BoxDecoration(
-                      color: AppColors.terracotta,
-                      shape: BoxShape.circle,
+            ),
+          ),
+          if (dot)
+            Positioned(
+              top: 6,
+              right: 6,
+              child: Container(
+                width: 9,
+                height: 9,
+                decoration: const BoxDecoration(
+                  color: AppColors.terracotta,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+          if (badge != null)
+            Positioned(
+              top: -4,
+              right: -4,
+              child: IgnorePointer(
+                child: Container(
+                  constraints: const BoxConstraints(minWidth: 18),
+                  height: 18,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.terracotta,
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  alignment: Alignment.center,
+                  child: MediaQuery.withNoTextScaling(
+                    child: Text(
+                      badge!,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        height: 1.0,
+                      ),
                     ),
                   ),
                 ),
-            ],
-          ),
-        ),
+              ),
+            ),
+        ],
       ),
     );
   }
