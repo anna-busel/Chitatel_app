@@ -260,6 +260,10 @@ const staticPageCsp = helmet({
 // в nginx, изменений в коде не потребует).
 app.use('/admin', staticPageCsp, express.static(path.join(__dirname, '..', 'admin')));
 
+// Ссылки на сообщения чата клуба и файлы проверки домена для Universal
+// Links / App Links (CH2, 18.12.2026): /m/<id>, /.well-known/*.
+app.use(require('./routes/app-links'));
+
 // Юридические страницы (Фаза 6, A3) — Privacy Policy, Terms/EULA, Support.
 // Ссылки указываются в App Store Connect и открываются из приложения (paywall,
 // экран поддержки): https://api.chitatel.app/legal/privacy и т.д.

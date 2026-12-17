@@ -16,8 +16,8 @@ const mongoose = require('mongoose');
  * - При запросе клуба фронтенд сравнивает с текущей датой и решает
  *   доступна часть или показывать «Откроется DD числа»
  *
- * Закреплённое сообщение (только Анна, 1 шт на клуб — см. AI-CONTEXT v5):
- * - pinnedMessageId — ссылка на ChatMessage с isPinned=true
+ * Закреплённые сообщения (только Анна; с 18.12.2026 несколько — CH1):
+ * - pinnedMessageIds — все закрепы, pinnedMessageId — последний (для старых версий)
  *
  * Параллельные клубы:
  * - Активный клуб определяется по isActive=true (выставляется cron-задачей
@@ -99,11 +99,19 @@ const clubMonthSchema = new mongoose.Schema(
     participantCount: { type: Number, default: 0 },
     messageCount: { type: Number, default: 0 },
 
-    // Закреплённое сообщение (1 шт, может закрепить только Анна)
+    // Последнее закреплённое сообщение (закрепляет только Анна). Читают
+    // версии приложения до 1.0.8; всегда = последний элемент pinnedMessageIds.
     pinnedMessageId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'ChatMessage',
       default: null,
+    },
+
+    // CH1 (18.12.2026): все закреплённые, от старых к новым, до 20
+    // (services/club-pins.service.js).
+    pinnedMessageIds: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'ChatMessage' }],
+      default: [],
     },
 
     // Встречи Тарифа 2 этого месяца (см. meetingSchema выше).
