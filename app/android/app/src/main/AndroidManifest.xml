@@ -48,6 +48,21 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- CH2 (1.0.8): ссылки на сообщения чата клуба
+                 https://api.chitatel.app/m/<id> открывают приложение (App Links).
+                 Проверка домена — /.well-known/assetlinks.json на сервере
+                 (ANDROID_CERT_SHA256 = SHA-256 ключа подписи из Play Console). -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https"
+                      android:host="api.chitatel.app"
+                      android:pathPrefix="/m/"/>
+            </intent-filter>
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="true"/>
         </activity>
 
         <!-- Пуши FCM (C3 ANDROID-PLAN): монохромная иконка уведомления по

@@ -55,6 +55,10 @@ class Routes {
   /// Экран серии (I6, 13.12.2026): огонёк на Главной, счётчик в профиле.
   static const String streak = '/streak';
 
+  /// Ссылка на сообщение чата клуба (CH2, 1.0.8): https://api.chitatel.app/m/<id>
+  /// открывает приложение по Universal Links / App Links на этом пути.
+  static const String messageLinkPath = '/m/:messageId';
+
   /// Друзья: заявки и список (F6, 30.11.2026).
   static const String friends = '/friends';
 
