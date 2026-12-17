@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../feed/services/feed_service.dart';
 import '../services/streak_service.dart';
 
 /// Серия — одно состояние на всё приложение (I6, 13.12.2026): огонёк на
@@ -63,8 +64,8 @@ class StreakNotifier extends StateNotifier<StreakState> {
   }
 
   /// Фото книги за сегодня. Ошибку пробрасывает экрану.
-  Future<StreakMarkResult> uploadPhoto(String path) async {
-    final r = await _service.uploadPhoto(path);
+  Future<StreakMarkResult> uploadPhoto(PreparedPhoto photo, {String caption = ''}) async {
+    final r = await _service.uploadPhoto(photo, caption: caption);
     _apply(r);
     return r;
   }

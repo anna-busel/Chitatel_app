@@ -2,15 +2,18 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
+import '../../feed/services/feed_service.dart';
 
 /// Серия дней чтения (UPDATES-PLAN I6/I7, 13.12.2026). Сервер: routes/streak.js.
 ///
 ///   GET  /api/streak        — серия, лучшая, заморозки, сегодня, 30 дней
 ///   POST /api/streak/read   — «Сегодня читала» {pages?}
-///   POST /api/streak/photo  — фото книги за сегодня (multipart `photo`)
+///   POST /api/streak/photo  — фото книги за сегодня (multipart `photo`,
+///                             `preview`, `caption`); с 18.12 публикуется в
+///                             ленту на Главной (H7)
 ///
-/// День засчитывают фото книги (одно в день) или «Сегодня читала», страницы
-/// по желанию (Анна 13.12). Прослушивание день не засчитывает.
+/// День засчитывают фото книги или «Сегодня читала», страницы по желанию
+/// (Анна 13.12). Прослушивание день не засчитывает.
 
 class StreakDay {
   const StreakDay({
@@ -138,10 +141,11 @@ class StreakService {
     return _mark(res);
   }
 
-  /// Фото книги за сегодня. Новое фото заменяет прежнее.
-  Future<StreakMarkResult> uploadPhoto(String path) async {
-    final form = FormData.fromMap({
-      'photo': await MultipartFile.fromFile(path, filename: path.split('/').last),
+  /// Фото книги за сегодня: публикуется в ленту и засчитывает день. На
+  /// экране серии показывается последнее фото дня.
+  Future<StreakMarkResult> uploadPhoto(PreparedPhoto photo, {String caption = ''}) async {
+    final form = await buildPhotoForm(photo, {
+      if (caption.trim().isNotEmpty) 'caption': caption.trim(),
     });
     final res = await _api.dio.post(ApiEndpoints.streakPhoto, data: form);
     return _mark(res);
