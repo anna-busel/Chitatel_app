@@ -16,6 +16,9 @@ const Quote = require('../models/Quote');
 const Review = require('../models/Review');
 const Book = require('../models/Book');
 const { hideReview } = require('../services/review.service');
+const FeedPost = require('../models/FeedPost');
+const feedService = require('../services/feed.service');
+const imageService = require('../services/image.service');
 const { runWeeklyReports } = require('../jobs/weekly-report');
 const { runMonthlyReports } = require('../jobs/monthly-report');
 const pushService = require('../services/push.service');
@@ -109,6 +112,27 @@ router.get(
                 text: `Отзыв на «${title}» (${review.rating}★): ${review.text || ''}`,
               };
             }
+          } else if (r.targetType === 'feed_post') {
+            // Лента (H, 18.12.2026): фото, подпись, автор.
+            const post = await FeedPost.findById(r.targetId)
+              .populate('userId', 'name avatarUrl email')
+              .lean();
+            if (post) {
+              const img = post.previewStoragePath || post.photoStoragePath;
+              // Карточка в админке показывает target.text: подпись, а фото —
+              // по imageUrl / photoUrl (открыть в браузере или в приложении).
+              target = {
+                _id: post._id,
+                userId: post.userId,
+                isHidden: post.isHidden,
+                text: `Фото в ленте${post.isHidden ? ' (уже скрыто)' : ''}. `
+                  + (post.caption ? `Подпись: ${post.caption}` : 'Без подписи'),
+                imageUrl: img ? imageService.generateImageSignedUrl(img) : null,
+                photoUrl: post.photoStoragePath
+                  ? imageService.generateImageSignedUrl(post.photoStoragePath)
+                  : null,
+              };
+            }
           }
           return { ...r, target };
         })
@@ -125,8 +149,9 @@ router.get(
  * POST /api/admin/reports/:reportId/action
  * Разрешить жалобу. Действия:
  * - hide_message: ChatMessage.isHidden=true + Socket emit
- * - hide_content: скрыть контент нового типа (A1) — сейчас отзыв:
- *   Review.isHidden=true + пересчёт рейтинга книги
+ * - hide_content: скрыть контент нового типа (A1) — отзыв
+ *   (Review.isHidden=true + пересчёт рейтинга книги) или фото в ленте
+ *   (FeedPost.isHidden=true, лента H)
  * - warn_user: ничего на бекенде (только пометить жалобу как resolved, push отправит push-сервис в 6.1)
  * - mute_user: User.mutedUntil = now + N дней
  * - ban_user: User.isBanned=true
@@ -176,7 +201,14 @@ router.post(
       const { action, muteDays } = req.body;
 
       // Применяем действие.
-      if (action === 'hide_message') {
+      if (action === 'hide_message' && report.targetType === 'feed_post') {
+        // Кнопка «Скрыть» в карточке жалобы админки шлёт hide_message — для
+        // фото в ленте это то же, что hide_content (лента H, 18.12.2026).
+        const hiddenPost = await feedService.hidePost(report.targetId);
+        if (!hiddenPost) {
+          throw new AppError('NOT_FOUND', 'Пост не найден', 404);
+        }
+      } else if (action === 'hide_message') {
         if (report.targetType !== 'message') {
           throw new AppError(
             'FORBIDDEN',
@@ -196,16 +228,22 @@ router.post(
           });
         }
       } else if (action === 'hide_content') {
-        if (report.targetType !== 'review') {
+        if (report.targetType === 'feed_post') {
+          const hiddenPost = await feedService.hidePost(report.targetId);
+          if (!hiddenPost) {
+            throw new AppError('NOT_FOUND', 'Пост не найден', 404);
+          }
+        } else if (report.targetType === 'review') {
+          const hidden = await hideReview(report.targetId);
+          if (!hidden) {
+            throw new AppError('NOT_FOUND', 'Отзыв не найден', 404);
+          }
+        } else {
           throw new AppError(
             'FORBIDDEN',
-            'hide_content пока применяется только к жалобам на отзыв',
+            'hide_content применяется к жалобам на отзыв и на фото в ленте',
             400
           );
-        }
-        const hidden = await hideReview(report.targetId);
-        if (!hidden) {
-          throw new AppError('NOT_FOUND', 'Отзыв не найден', 404);
         }
       } else if (action === 'mute_user' || action === 'ban_user') {
         // Определяем целевого юзера — либо это target=user, либо автор сообщения.
@@ -223,6 +261,13 @@ router.post(
             .lean();
           if (review) {
             targetUserId = review.userId;
+          }
+        } else if (report.targetType === 'feed_post') {
+          const post = await FeedPost.findById(report.targetId)
+            .select('userId')
+            .lean();
+          if (post) {
+            targetUserId = post.userId;
           }
         }
         if (!targetUserId) {
@@ -282,6 +327,24 @@ router.post('/reviews/:reviewId/hide', async (req, res, next) => {
         isHidden: true,
       },
     });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * POST /api/admin/feed/:postId/hide
+ * Лента (H, 18.12.2026): Анна скрывает фото кнопкой в приложении — без
+ * жалобы. Скрытый пост пропадает из ленты, историй и профиля у всех.
+ * Ответ: { post: { id, isHidden } }.
+ */
+router.post('/feed/:postId/hide', async (req, res, next) => {
+  try {
+    const post = await feedService.hidePost(req.params.postId);
+    if (!post) {
+      throw new AppError('NOT_FOUND', 'Пост не найден', 404);
+    }
+    return success(res, { post: { id: String(post._id), isHidden: true } });
   } catch (err) {
     return next(err);
   }
