@@ -8,16 +8,17 @@ const { AppError } = require('../middleware/error');
 const User = require('../models/User');
 const Report = require('../models/Report');
 const Review = require('../models/Review');
+const FeedPost = require('../models/FeedPost');
 
 /**
  * POST /api/reports — жалоба на пользовательский контент (UPDATES-PLAN A1).
  * Apple 1.2 / Google UGC: на любом публичном контенте должна быть жалоба.
  *
- * Body: { targetType: 'review' | 'profile', targetId, reason, comment? }
- *  - review  — отзыв на разбор (targetId — id отзыва), +1 к Review.reportCount;
- *  - profile — профиль участницы (targetId — id пользователя).
- * 'feed_post' уже есть в Report.targetType, но принимать его роут начнёт
- * вместе с моделью FeedPost (лента, релиз R5).
+ * Body: { targetType: 'review' | 'profile' | 'feed_post', targetId, reason, comment? }
+ *  - review    — отзыв на разбор (targetId — id отзыва), +1 к Review.reportCount;
+ *  - profile   — профиль участницы (targetId — id пользователя);
+ *  - feed_post — фото в ленте (targetId — id поста), +1 к FeedPost.reportCount
+ *                (лента H, 18.12.2026).
  *
  * Жалобы на сообщение чата (/api/club/chat/:id/report), на пользователя
  * (/api/users/:id/report) и на ИИ-разбор (/api/ai/report) остаются как были —
@@ -33,7 +34,7 @@ const objectId = z.string().refine((s) => mongoose.Types.ObjectId.isValid(s), {
 });
 
 const contentReportSchema = z.object({
-  targetType: z.enum(['review', 'profile']),
+  targetType: z.enum(['review', 'profile', 'feed_post']),
   targetId: objectId,
   reason: z.enum(['spam', 'inappropriate', 'offensive', 'copyright', 'other']),
   comment: z.string().trim().max(500).default(''),
@@ -53,6 +54,14 @@ router.post('/', requireAuth, validate(contentReportSchema), async (req, res, ne
       }
       if (String(review.userId) === userId) {
         throw new AppError('VALIDATION_ERROR', 'Нельзя пожаловаться на свой отзыв', 400);
+      }
+    } else if (targetType === 'feed_post') {
+      const post = await FeedPost.findById(targetId).select('userId').lean();
+      if (!post) {
+        throw new AppError('NOT_FOUND', 'Пост не найден', 404);
+      }
+      if (String(post.userId) === userId) {
+        throw new AppError('VALIDATION_ERROR', 'Нельзя пожаловаться на свой пост', 400);
       }
     } else {
       if (targetId === userId) {
@@ -84,6 +93,8 @@ router.post('/', requireAuth, validate(contentReportSchema), async (req, res, ne
 
     if (targetType === 'review') {
       await Review.updateOne({ _id: targetId }, { $inc: { reportCount: 1 } });
+    } else if (targetType === 'feed_post') {
+      await FeedPost.updateOne({ _id: targetId }, { $inc: { reportCount: 1 } });
     }
 
     return success(res, { reported: true, reportId: report._id });

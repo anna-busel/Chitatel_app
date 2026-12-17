@@ -1,14 +1,12 @@
-const path = require('path');
-const fs = require('fs');
 const { Router } = require('express');
-const multer = require('multer');
 const { z } = require('zod');
 const { validate } = require('../middleware/validate');
 const { requireAuth } = require('../middleware/auth');
 const { success } = require('../utils/response');
 const { AppError } = require('../middleware/error');
 const streakService = require('../services/streak.service');
-const imageService = require('../services/image.service');
+const feedService = require('../services/feed.service');
+const feedRoutes = require('./feed');
 
 /**
  * Серия (UPDATES-PLAN I3, 10.12.2026).
@@ -17,10 +15,10 @@ const imageService = require('../services/image.service');
  *                            последние 30 дней.
  *   POST /api/streak/read  — «Сегодня читала» {pages?: 0..2000} → засчитать
  *                            день (страницы по желанию, I7 13.12).
- *   POST /api/streak/photo — фото книги за сегодня (multipart `photo`, JPEG/PNG/
- *                            WEBP/HEIC до 8 МБ) → засчитать день. Одно фото в
- *                            день, новое заменяет прежнее (I7, Анна 13.12).
- *                            До ленты (R4.5) фото видит только сама участница.
+ *   POST /api/streak/photo — фото книги за сегодня (multipart `photo` и
+ *                            необязательное `preview`, JPEG/PNG/WEBP/HEIC до
+ *                            8 МБ) → засчитать день (I7, Анна 13.12). С 18.12
+ *                            фото публикуется в ленту (H7, feed.service).
  *
  * Прослушивание с 13.12 день не засчитывает (минуты — только на экране серии).
  *
@@ -65,46 +63,28 @@ router.post('/read', validate(readSchema), async (req, res, next) => {
   }
 });
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: imageService.MAX_FILE_SIZE_BYTES },
-});
-
-function uploadPhoto(req, res, next) {
-  upload.single('photo')(req, res, (err) => {
-    if (!err) {return next();}
-    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
-      return next(new AppError('VALIDATION_ERROR', 'Файл больше 8 МБ', 400));
-    }
-    return next(new AppError('VALIDATION_ERROR', 'Ошибка загрузки файла', 400));
-  });
-}
-
-router.post('/photo', uploadPhoto, async (req, res, next) => {
+// I7 + H7 (18.12.2026): фото дня публикуется в ленту (решение 13.12: «с
+// лентой публикуется в ленту»). Те же правила, что у ленты: правила
+// сообщества, без бана и мьюта, до 10 фото в сутки. Файлы — как у поста
+// ленты (photo и необязательное preview), день засчитывает feed.service.
+router.post('/photo', feedRoutes.uploadPhotos, async (req, res, next) => {
   try {
     const userId = req.user.userId;
-    if (!req.file) {
+    const { photo, preview } = feedRoutes.filesOf(req);
+    if (!photo) {
       throw new AppError('VALIDATION_ERROR', 'Выберите фото книги', 400);
     }
-    const normalized = await imageService.normalizeUpload(req.file);
-    if (!normalized) {
-      throw new AppError('VALIDATION_ERROR', 'Недопустимый тип файла. Разрешены JPEG, PNG, WEBP, HEIC', 400);
-    }
-    const dir = imageService.streakDir(userId);
-    await fs.promises.mkdir(dir, { recursive: true });
-    const fileName = imageService.generateImageFileName(normalized.ext);
-    await fs.promises.writeFile(path.join(dir, fileName), normalized.buffer);
-    const relPath = imageService.relativeStreakPath(userId, fileName);
-
-    const result = await streakService.recordPhoto(userId, relPath);
-    if (!result) {
-      throw new AppError('NOT_FOUND', 'Пользователь не найден', 404);
-    }
-    // H7 (лента, R4.5): отсюда фото дня будет публиковаться в ленту.
+    const { post, mark } = await feedService.publishPhoto(userId, {
+      photo,
+      preview,
+      caption: typeof req.body.caption === 'string' ? req.body.caption : '',
+      source: 'streak',
+    });
     const streak = await streakService.getStreak(userId);
     return success(res, {
-      newlyCounted: result.newlyCounted,
-      freezeEarned: !!result.freezeEarned,
+      newlyCounted: !!(mark && mark.newlyCounted),
+      freezeEarned: !!(mark && mark.freezeEarned),
+      post,
       streak,
     }, 201);
   } catch (err) {
