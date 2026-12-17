@@ -30,6 +30,8 @@ jest.mock('../src/models/Book', () => ({ updateOne: jest.fn() }));
 jest.mock('../src/models/User', () => ({ findById: jest.fn(), updateOne: jest.fn() }));
 jest.mock('../src/models/Report', () => ({ create: jest.fn(), findById: jest.fn() }));
 jest.mock('../src/models/ChatMessage', () => ({ findById: jest.fn(), updateOne: jest.fn() }));
+jest.mock('../src/models/FeedPost', () => ({ findById: jest.fn(), updateOne: jest.fn() }));
+jest.mock('../src/services/feed.service', () => ({ hidePost: jest.fn() }));
 jest.mock('../src/models/ClubMonth', () => ({}));
 jest.mock('../src/models/QAQuestion', () => ({}));
 jest.mock('../src/models/Quote', () => ({}));
@@ -66,6 +68,8 @@ const Review = require('../src/models/Review');
 const Book = require('../src/models/Book');
 const User = require('../src/models/User');
 const Report = require('../src/models/Report');
+const FeedPost = require('../src/models/FeedPost');
+const feedService = require('../src/services/feed.service');
 const contentReportRoutes = require('../src/routes/content-reports');
 const adminRoutes = require('../src/routes/admin');
 const { requireAuth } = require('../src/middleware/auth');
@@ -223,7 +227,7 @@ describe('POST /api/reports', () => {
   });
 
   test.each([
-    ['пост ленты (до R5)', { targetType: 'feed_post', targetId: REVIEW_ID, reason: 'spam' }],
+    ['неизвестный тип', { targetType: 'story', targetId: REVIEW_ID, reason: 'spam' }],
     ['неизвестная причина', { targetType: 'review', targetId: REVIEW_ID, reason: 'boring' }],
     ['невалидный id', { targetType: 'review', targetId: 'x', reason: 'spam' }],
   ])('невалидное тело (%s) — 400', async (_label, body) => {
@@ -281,6 +285,39 @@ describe('POST /api/admin/reports/:id/action', () => {
 
     expect(res.status).toBe(400);
     expect(report.save).not.toHaveBeenCalled();
+  });
+
+  test.each(['hide_content', 'hide_message'])(
+    'фото в ленте: %s скрывает пост (лента H)',
+    async (action) => {
+      const report = reportDoc({ targetType: 'feed_post', targetId: REVIEW_ID });
+      Report.findById.mockResolvedValue(report);
+      feedService.hidePost.mockResolvedValue({ _id: REVIEW_ID, isHidden: true });
+
+      const res = await call('POST', `/api/admin/reports/${REPORT_ID}/action`, {
+        user: ME,
+        body: { action },
+      });
+
+      expect(res.status).toBe(200);
+      expect(feedService.hidePost).toHaveBeenCalledWith(REVIEW_ID);
+      expect(report.save).toHaveBeenCalled();
+    }
+  );
+
+  test('ban_user по жалобе на фото банит автора фото', async () => {
+    const report = reportDoc({ targetType: 'feed_post', targetId: REVIEW_ID });
+    Report.findById.mockResolvedValue(report);
+    FeedPost.findById.mockReturnValue(chain({ userId: AUTHOR }));
+    User.updateOne.mockResolvedValue({});
+
+    const res = await call('POST', `/api/admin/reports/${REPORT_ID}/action`, {
+      user: ME,
+      body: { action: 'ban_user' },
+    });
+
+    expect(res.status).toBe(200);
+    expect(User.updateOne).toHaveBeenCalledWith({ _id: AUTHOR }, { $set: { isBanned: true } });
   });
 
   test('ban_user по жалобе на отзыв банит автора отзыва', async () => {
