@@ -12,6 +12,7 @@ import '../../payments/services/purchase_service.dart';
 import '../models/club_access.dart';
 import '../models/club_meeting.dart';
 import '../models/club_summary.dart';
+import '../providers/chat_jump_provider.dart';
 import '../providers/club_provider.dart';
 import '../providers/club_unread_provider.dart';
 import '../services/club_api_service.dart';
@@ -20,6 +21,7 @@ import '../widgets/club_meeting_card.dart';
 import '../widgets/club_members_sheet.dart';
 import '../widgets/chat_tab.dart';
 import '../widgets/club_switcher_sheet.dart';
+import 'chat_search_screen.dart';
 import '../../../shared/widgets/fit_or_scroll.dart';
 
 /// Главный экран клуба месяца. Источник: MASTER.md секция 4.21.
@@ -335,6 +337,7 @@ class _ClubScreenState extends ConsumerState<ClubScreen>
             clubMonthId: club.id,
             meetingLabel: meetingLabel,
             onMeeting: () => _tabController.animateTo(0),
+            onSearch: () => _openChatSearch(club.id),
           ),
           SizedBox(
             width: double.infinity,
@@ -416,6 +419,8 @@ class _ClubScreenState extends ConsumerState<ClubScreen>
             children: [
               ClubAboutTab(club: club, bookJson: result.bookJson),
               ChatTab(
+                // Другой клуб (переключатель, ссылка на сообщение) — новый чат.
+                key: ValueKey('chat-${club.id}'),
                 club: club,
                 access: access,
                 tabController: _tabController,
@@ -426,6 +431,20 @@ class _ClubScreenState extends ConsumerState<ClubScreen>
         ),
       ],
     );
+  }
+
+  /// CH4 (1.0.8): поиск по чату. Выбранное сообщение — запрос перехода,
+  /// его выполняет ChatTab этого клуба.
+  Future<void> _openChatSearch(String clubMonthId) async {
+    FocusScope.of(context).unfocus();
+    final messageId = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => ChatSearchScreen(clubMonthId: clubMonthId),
+      ),
+    );
+    if (!mounted || messageId == null) return;
+    ref.read(chatJumpRequestProvider.notifier).state =
+        ChatJumpRequest(clubMonthId, messageId);
   }
 
   Future<void> _openSwitcher() async {
@@ -579,6 +598,7 @@ class _ClubTitleRow extends StatelessWidget {
     required this.title,
     required this.onSwitch,
     required this.compact,
+    this.onSearch,
     required this.clubMonthId,
     required this.meetingLabel,
     required this.onMeeting,
@@ -591,6 +611,9 @@ class _ClubTitleRow extends StatelessWidget {
   final String clubMonthId;
   final String? meetingLabel;
   final VoidCallback onMeeting;
+
+  /// CH4 (1.0.8): поиск по чату — лупа в строке названия на вкладке «Чат».
+  final VoidCallback? onSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -651,6 +674,15 @@ class _ClubTitleRow extends StatelessWidget {
                         if (meetingLabel != null)
                           _MeetingChip(label: meetingLabel!, onTap: onMeeting),
                         _CompactMembers(clubMonthId: clubMonthId),
+                        if (onSearch != null)
+                          IconButton(
+                            onPressed: onSearch,
+                            tooltip: 'Поиск по чату',
+                            icon: const Icon(
+                              Icons.search,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
                       ],
                     )
                   : const SizedBox.shrink(key: ValueKey('full')),
