@@ -1,0 +1,244 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../../core/router/routes.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_typography.dart';
+import '../../social/screens/friends_screen.dart' show SocialAvatar;
+import '../feed_actions.dart';
+import '../services/feed_service.dart';
+
+/// «5 мин», «3 ч», «вчера», «12 декабря».
+String feedTimeLabel(DateTime at, [DateTime? now]) {
+  final n = now ?? DateTime.now();
+  final diff = n.difference(at);
+  if (diff.inMinutes < 1) return 'только что';
+  if (diff.inMinutes < 60) return '${diff.inMinutes} мин';
+  if (diff.inHours < 24 && n.day == at.day) return '${diff.inHours} ч';
+  final today = DateTime(n.year, n.month, n.day);
+  final day = DateTime(at.year, at.month, at.day);
+  final days = today.difference(day).inDays;
+  if (days == 1) return 'вчера';
+  const months = [
+    'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+    'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря',
+  ];
+  final label = '${at.day} ${months[at.month - 1]}';
+  return at.year == n.year ? label : '$label ${at.year}';
+}
+
+/// Кнопка «❤️ N» — в ленте и в просмотре историй.
+class FeedLikeButton extends StatelessWidget {
+  const FeedLikeButton({
+    super.key,
+    required this.post,
+    required this.onTap,
+    this.light = false,
+  });
+
+  final FeedPost post;
+  final VoidCallback onTap;
+
+  /// Белая — поверх фото в историях.
+  final bool light;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = post.likedByMe
+        ? AppColors.terracotta
+        : (light ? Colors.white : AppColors.textSecondary);
+    return Semantics(
+      button: true,
+      label: post.likedByMe
+          ? 'Убрать лайк, сейчас ${post.likeCount}'
+          : 'Поставить лайк, сейчас ${post.likeCount}',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(post.likedByMe ? Icons.favorite : Icons.favorite_border,
+                  color: color, size: 24),
+              if (post.likeCount > 0) ...[
+                const SizedBox(width: 4),
+                Text(
+                  '${post.likeCount}',
+                  style: AppTypography.bodyMedium.copyWith(
+                    color: light ? Colors.white : AppColors.textPrimary,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Книга под фото: обложка и название.
+class FeedBookChip extends StatelessWidget {
+  const FeedBookChip({super.key, required this.book, this.light = false});
+
+  final FeedBook book;
+  final bool light;
+
+  @override
+  Widget build(BuildContext context) {
+    final cover = book.coverUrl;
+    final text = book.author.isEmpty ? book.title : '${book.title} · ${book.author}';
+    final chip = Container(
+      padding: const EdgeInsets.fromLTRB(4, 4, 10, 4),
+      decoration: BoxDecoration(
+        color: light ? Colors.black.withOpacity(0.35) : AppColors.surfaceLight,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: SizedBox(
+              width: 24,
+              height: 34,
+              child: cover == null
+                  ? Container(
+                      color: AppColors.beige,
+                      child: const Icon(Icons.menu_book, size: 14, color: AppColors.textTertiary),
+                    )
+                  : CachedNetworkImage(
+                      imageUrl: cover,
+                      fit: BoxFit.cover,
+                      errorWidget: (_, __, ___) => Container(color: AppColors.beige),
+                    ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.caption.copyWith(
+                color: light ? Colors.white : AppColors.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    final id = book.bookId;
+    if (id == null) return chip;
+    return GestureDetector(
+      onTap: () => context.push(Routes.book(id)),
+      child: chip,
+    );
+  }
+}
+
+/// Карточка фото в ленте на Главной (H5): автор, время, фото, «❤️ N», книга,
+/// подпись. Двойной тап по фото — лайк. «⋯» — удалить своё / пожаловаться /
+/// заблокировать / Анне — скрыть.
+class FeedCard extends ConsumerWidget {
+  const FeedCard({super.key, required this.post});
+
+  final FeedPost post;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final width = MediaQuery.sizeOf(context).width;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    void openAuthor() {
+      if (post.author.id.isEmpty) return;
+      context.push(Routes.userProfile(post.author.id));
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 18),
+      color: AppColors.cardBackground,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 4, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: openAuthor,
+                    child: Row(
+                      children: [
+                        SocialAvatar(name: post.author.name, avatarUrl: post.author.avatarUrl, size: 36),
+                        const SizedBox(width: 10),
+                        Flexible(
+                          child: Text(
+                            post.author.name.isEmpty ? 'Участница' : post.author.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.bodyMedium,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          feedTimeLabel(post.createdAt),
+                          style: AppTypography.small.copyWith(color: AppColors.textMetadata),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Ещё',
+                  icon: const Icon(Icons.more_horiz, color: AppColors.textSecondary),
+                  onPressed: () => showFeedPostMenu(context, ref, post),
+                ),
+              ],
+            ),
+          ),
+          GestureDetector(
+            onDoubleTap: post.likedByMe ? null : () => toggleFeedLike(context, ref, post),
+            child: AspectRatio(
+              aspectRatio: post.aspectRatio,
+              child: CachedNetworkImage(
+                imageUrl: post.photoUrl,
+                fit: BoxFit.cover,
+                memCacheWidth: (width * dpr).round(),
+                placeholder: (_, __) => Container(color: AppColors.surfaceMedium),
+                errorWidget: (_, __, ___) => Container(
+                  color: AppColors.surfaceMedium,
+                  child: const Icon(Icons.broken_image_outlined, color: AppColors.textTertiary),
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 16, 0),
+            child: Row(
+              children: [
+                FeedLikeButton(post: post, onTap: () => toggleFeedLike(context, ref, post)),
+                const SizedBox(width: 8),
+                if (post.book != null)
+                  Flexible(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: FeedBookChip(book: post.book!),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (post.caption.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+              child: Text(post.caption, style: AppTypography.body),
+            ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+}
