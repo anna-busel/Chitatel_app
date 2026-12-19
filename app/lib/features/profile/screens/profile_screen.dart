@@ -27,7 +27,8 @@ import '../../shelf/widgets/shelf_section.dart';
 ///   покупки, Уведомления, Сменить пароль, Привязать другую почту,
 ///   Заблокированные, Поддержка), тумблер «ИИ-анализ» с модалкой согласия
 ///   (4.42), выход и удаление аккаунта (4.34, Apple 5.1.1(v));
-/// - «о себе» и «Друзья» (F6), полка (G4, 13.12.2026). Серия — с R4 (I6).
+/// - «о себе» и «Подписчики · Подписки» (F6; подписки — 19.12.2026), полка
+///   (G4, 13.12.2026). Серия — с R4 (I6).
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
 
@@ -63,7 +64,7 @@ class _ProfileBody extends ConsumerWidget {
     return RefreshIndicator(
       color: AppColors.terracotta,
       onRefresh: () async {
-        ref.read(friendsProvider.notifier).load();
+        ref.read(followsProvider.notifier).load();
         ref.read(shelfProvider.notifier).load();
         await ref.read(profileProvider.notifier).load();
       },
@@ -94,8 +95,8 @@ class _ProfileBody extends ConsumerWidget {
             // редактирование — оттуда, кнопкой «Редактировать профиль».
             onTap: () => context.push(Routes.userProfile(profile.id)),
           ),
-          // F6 (30.11.2026): «о себе», друзья с заявками, «Мой профиль» —
-          // как профиль видят другие участницы.
+          // F6 (30.11.2026): «о себе» и подписчики с подписками (19.12.2026);
+          // шапка ведёт в «Мой профиль» — как профиль видят другие.
           _SocialRow(profile: profile),
           const SizedBox(height: 20),
           // Полка (G4, 13.12.2026, макет «Профиль с полкой»).
@@ -551,9 +552,10 @@ class _MenuGroup extends StatelessWidget {
   }
 }
 
-/// «О себе» и карточка «Друзья» под шапкой (F6, 30.11.2026; новый вид
-/// 05.12.2026). Число друзей и заявок — из общего friendsProvider: приходит
-/// заявка или её принимают — карточка меняется сразу.
+/// «О себе» и карточка «Подписчики · Подписки» под шапкой (F6, 30.11.2026;
+/// с 19.12.2026 подписки, как в Instagram, вместо «Друзей» с заявками).
+/// Числа — из общего followsProvider: кто-то подписался или отписался —
+/// карточка меняется сразу. Нажатие — списки подписчиков и подписок.
 class _SocialRow extends ConsumerStatefulWidget {
   const _SocialRow({required this.profile});
 
@@ -567,14 +569,14 @@ class _SocialRowState extends ConsumerState<_SocialRow> {
   @override
   void initState() {
     super.initState();
-    Future.microtask(() => ref.read(friendsProvider.notifier).load());
+    Future.microtask(() => ref.read(followsProvider.notifier).load());
   }
 
   @override
   Widget build(BuildContext context) {
     final bio = widget.profile.bio.trim();
-    final s = ref.watch(friendsProvider);
-    final requests = s.requests.length;
+    final s = ref.watch(followsProvider);
+    final id = widget.profile.id;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -585,72 +587,31 @@ class _SocialRowState extends ConsumerState<_SocialRow> {
         const SizedBox(height: 14),
         Material(
           color: AppColors.cardBackground,
-          borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
-          child: InkWell(
-            onTap: () => context.push(Routes.friends),
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
-                border: Border.all(color: AppColors.border),
-              ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.people_outline,
-                    size: 24,
-                    color: AppColors.terracotta,
+            side: const BorderSide(color: AppColors.border),
+          ),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _CountCell(
+                    value: s.loaded ? s.followers : null,
+                    label: _plural(s.followers, 'подписчик', 'подписчика', 'подписчиков'),
+                    onTap: () => context.push(Routes.userFollows(id)),
                   ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Text.rich(
-                      TextSpan(
-                        style: AppTypography.bodyLargeMedium.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                        children: [
-                          const TextSpan(text: 'Друзья'),
-                          if (s.loaded)
-                            TextSpan(
-                              text: ' · ${s.friends.length}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w400,
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
+                ),
+                const VerticalDivider(width: 1, color: AppColors.border),
+                Expanded(
+                  child: _CountCell(
+                    value: s.loaded ? s.following : null,
+                    label: _plural(s.following, 'подписка', 'подписки', 'подписок'),
+                    onTap: () => context.push(Routes.userFollows(id, following: true)),
                   ),
-                  if (requests > 0) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.terracotta,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        _requestsLabel(requests),
-                        style: AppTypography.smallMedium.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(width: 6),
-                  const Icon(
-                    Icons.chevron_right,
-                    size: 20,
-                    color: AppColors.textSecondary,
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -658,12 +619,47 @@ class _SocialRowState extends ConsumerState<_SocialRow> {
     );
   }
 
-  static String _requestsLabel(int n) {
+  static String _plural(int n, String one, String few, String many) {
     final m10 = n % 10;
     final m100 = n % 100;
-    if (m10 == 1 && m100 != 11) return '$n заявка';
-    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return '$n заявки';
-    return '$n заявок';
+    if (m10 == 1 && m100 != 11) return one;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+    return many;
+  }
+}
+
+/// Половина карточки: число и подпись («12 подписчиков»).
+class _CountCell extends StatelessWidget {
+  const _CountCell({required this.value, required this.label, required this.onTap});
+
+  /// null — ещё не загрузили.
+  final int? value;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              value == null ? '–' : '$value',
+              style: AppTypography.screenTitle,
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: AppTypography.caption.copyWith(color: AppColors.textSecondary),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
