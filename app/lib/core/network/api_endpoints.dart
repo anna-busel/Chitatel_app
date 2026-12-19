@@ -47,11 +47,17 @@ class ApiEndpoints {
   static const String purchaseEmailRequest = '/profile/purchase-email/request';
   static const String purchaseEmailConfirm = '/profile/purchase-email/confirm';
 
-  /// Друзья (UPDATES-PLAN F2, 27.11.2026).
-  static const String friends = '/friends';
-  static const String friendRequests = '/friends/requests';
-  static String friendRequestAccept(String id) => '/friends/requests/$id/accept';
-  static String friendRequestDecline(String id) => '/friends/requests/$id/decline';
+  /// Подписки, как в Instagram (19.12.2026, вместо друзей F2).
+  /// POST /api/follows {userId} — подписаться; DELETE /api/follows/:userId —
+  /// отписаться; DELETE /api/follows/followers/:userId — убрать подписчицу;
+  /// GET /api/follows/counts — мои подписчики и подписки;
+  /// GET /api/follows/:userId/followers|following?cursor — списки.
+  static const String follows = '/follows';
+  static const String followCounts = '/follows/counts';
+  static String followUser(String userId) => '/follows/$userId';
+  static String followerRemove(String userId) => '/follows/followers/$userId';
+  static String followList(String userId, {required bool following}) =>
+      '/follows/$userId/${following ? 'following' : 'followers'}';
 
   /// DELETE /api/auth/account — удаление аккаунта (Apple 5.1.1(v), экран 4.34).
   /// Body: { confirm: 'УДАЛИТЬ' }. Аккаунт помечается удалённым, PII стирается,
@@ -89,11 +95,9 @@ class ApiEndpoints {
   static String userReport(String userId) => '/users/$userId/report';
 
   /// GET /api/users/:id/profile — профиль участницы (F5, 30.11.2026):
-  /// имя, аватар, «о себе», число друзей, статус дружбы, публичные цитаты.
+  /// имя, аватар, «о себе», подписчики и подписки (19.12.2026), подписаны ли
+  /// мы друг на друга, публичные цитаты.
   static String userProfile(String userId) => '/users/$userId/profile';
-
-  /// DELETE /api/friends/:userId — удалить из друзей / отозвать заявку.
-  static String friendRemove(String userId) => '/friends/$userId';
 
   /// Полка (G4, 13.12.2026): GET/POST /api/shelf (своя книга, multipart),
   /// POST /api/shelf/books {bookId, status} — разбор из каталога,
