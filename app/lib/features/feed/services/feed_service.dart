@@ -158,6 +158,9 @@ class StoryGroup {
   final FeedAuthor author;
   final List<FeedPost> posts;
   final bool isMe;
+
+  /// Я на неё подписана — её истории идут сразу после моих (19.12.2026,
+  /// было: друзья; сервер отдаёт isFollowing).
   final bool isFriend;
 
   factory StoryGroup.fromJson(Map<String, dynamic> j) {
@@ -172,7 +175,7 @@ class StoryGroup {
           .map((p) => FeedPost.fromJson(p.cast<String, dynamic>()))
           .toList(),
       isMe: j['isMe'] == true,
-      isFriend: j['isFriend'] == true,
+      isFriend: j['isFollowing'] == true,
     );
   }
 }
