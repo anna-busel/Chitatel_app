@@ -8,76 +8,253 @@ import '../../../core/router/routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../shared/widgets/fit_or_scroll.dart';
+import '../../club/services/club_api_service.dart';
+import '../../profile/providers/profile_provider.dart';
 import '../providers/friends_provider.dart';
 import '../services/social_service.dart';
 
-/// «Друзья» (UPDATES-PLAN F6, 30.11.2026; новый вид 05.12.2026).
+/// «Подписчики» и «Подписки» участницы — две вкладки, как в Instagram
+/// (19.12.2026, вместо экрана «Друзья» с заявками).
 ///
-/// Заявки — карточками с кнопками «Принять» / «Отклонить», ниже список
-/// друзей, внизу — переход к участницам клуба. Данные общие с вкладкой
-/// «Профиль» и открытыми профилями ([friendsProvider]) и обновляются сами,
-/// когда приходит заявка или её принимают (события сервера `friends:changed`).
-class FriendsScreen extends ConsumerStatefulWidget {
-  const FriendsScreen({super.key});
+/// Открывается из профиля: нажатие на число подписчиков или подписок, на
+/// строку «Подписчики: …» и на карточку на вкладке «Профиль». У каждой
+/// участницы в списке — кнопка «Подписаться» («Подписаться в ответ», если она
+/// подписана на меня) или «Вы подписаны» (нажатие — отписаться). В своих
+/// подписчиках можно убрать участницу (крестик). Списки перечитываются сами,
+/// когда подписки меняются (socialRevisionProvider).
+class FollowListScreen extends ConsumerStatefulWidget {
+  const FollowListScreen({
+    super.key,
+    required this.userId,
+    this.initialFollowing = false,
+  });
+
+  final String userId;
+
+  /// Открыть сразу вкладку «Подписки».
+  final bool initialFollowing;
 
   @override
-  ConsumerState<FriendsScreen> createState() => _FriendsScreenState();
+  ConsumerState<FollowListScreen> createState() => _FollowListScreenState();
 }
 
-class _FriendsScreenState extends ConsumerState<FriendsScreen> {
+class _FollowListScreenState extends ConsumerState<FollowListScreen> {
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 2,
+      initialIndex: widget.initialFollowing ? 1 : 0,
+      child: Scaffold(
+        backgroundColor: AppColors.background,
+        appBar: AppBar(
+          backgroundColor: AppColors.background,
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back, color: AppColors.textPrimary),
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+          title: Text('Подписки', style: AppTypography.screenTitle),
+          bottom: TabBar(
+            labelColor: AppColors.textPrimary,
+            unselectedLabelColor: AppColors.textSecondary,
+            labelStyle: AppTypography.bodyLargeMedium.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+            unselectedLabelStyle: AppTypography.bodyLargeMedium,
+            indicatorColor: AppColors.terracotta,
+            tabs: const [Tab(text: 'Подписчики'), Tab(text: 'Подписки')],
+          ),
+        ),
+        body: SafeArea(
+          child: TabBarView(
+            children: [
+              _FollowList(userId: widget.userId, following: false),
+              _FollowList(userId: widget.userId, following: true),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Один список (подписчики или подписки) с подгрузкой по 50.
+class _FollowList extends ConsumerStatefulWidget {
+  const _FollowList({required this.userId, required this.following});
+
+  final String userId;
+  final bool following;
+
+  @override
+  ConsumerState<_FollowList> createState() => _FollowListState();
+}
+
+class _FollowListState extends ConsumerState<_FollowList>
+    with AutomaticKeepAliveClientMixin {
+  final _scroll = ScrollController();
   final Set<String> _busy = {};
+  List<SocialPerson> _people = const [];
+  String? _cursor;
+  bool _loading = true;
+  bool _loadingMore = false;
+  bool _failed = false;
+  bool _notFound = false;
+  bool _isMine = false;
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
     super.initState();
-    // Открыли экран — свежие данные, даже если сокет молчал.
-    Future.microtask(() => ref.read(friendsProvider.notifier).load());
+    _scroll.addListener(() {
+      if (_scroll.position.extentAfter < 400) _more();
+    });
+    _load();
   }
 
-  Future<void> _answer(FriendRequestItem r, bool accept) async {
-    if (_busy.contains(r.id)) return;
-    setState(() => _busy.add(r.id));
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  SocialService get _social => ref.read(socialServiceProvider);
+
+  Future<void> _load() async {
     try {
-      final n = ref.read(friendsProvider.notifier);
-      if (accept) {
-        await n.accept(r.id);
-      } else {
-        await n.decline(r.id);
+      final page = await _social.fetchFollowList(
+        widget.userId,
+        following: widget.following,
+      );
+      if (!mounted) return;
+      setState(() {
+        _people = page.people;
+        _cursor = page.nextCursor;
+        _loading = false;
+        _failed = false;
+        _notFound = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _notFound = ClubApiService.errorCodeFromException(e) == 'NOT_FOUND';
+        _failed = !_notFound && _people.isEmpty;
+      });
+    }
+  }
+
+  Future<void> _more() async {
+    final cursor = _cursor;
+    if (cursor == null || _loadingMore || _loading) return;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await _social.fetchFollowList(
+        widget.userId,
+        following: widget.following,
+        cursor: cursor,
+      );
+      if (!mounted) return;
+      final have = _people.map((p) => p.id).toSet();
+      setState(() {
+        _people = [..._people, ...page.people.where((p) => !have.contains(p.id))];
+        _cursor = page.nextCursor;
+      });
+    } catch (_) {
+      // Следующая прокрутка попробует снова.
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  void _replace(String id, SocialPerson Function(SocialPerson) change) {
+    setState(() {
+      _people = [for (final p in _people) p.id == id ? change(p) : p];
+    });
+  }
+
+  Future<bool> _confirm(String title, String action) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.background,
+        title: Text(title, style: AppTypography.sectionHeader),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(
+              'Отмена',
+              style: AppTypography.bodyMedium.copyWith(
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.terracotta),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(action),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _act(
+    SocialPerson p,
+    Future<FollowState> Function() action,
+    String fail,
+  ) async {
+    if (_busy.contains(p.id)) return;
+    setState(() => _busy.add(p.id));
+    try {
+      final st = await action();
+      if (mounted) {
+        _replace(p.id, (x) => x.copyWith(iFollow: st.iFollow, followsMe: st.followsMe));
       }
     } catch (e) {
       if (mounted) {
+        final code = ClubApiService.errorCodeFromException(e);
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(userMessageFor(e, fallback: 'Заявка уже неактуальна')),
+          content: Text(code == 'TOO_MANY_REQUESTS'
+              ? 'Слишком много подписок за сегодня. Попробуйте завтра'
+              : userMessageFor(e, fallback: fail)),
           backgroundColor: AppColors.error,
         ));
       }
     } finally {
-      if (mounted) setState(() => _busy.remove(r.id));
+      if (mounted) setState(() => _busy.remove(p.id));
     }
   }
 
-  void _open(SocialPerson p) => context.push(Routes.userProfile(p.id));
+  Future<void> _toggle(SocialPerson p) async {
+    final n = ref.read(followsProvider.notifier);
+    if (p.iFollow) {
+      if (await _confirm('Отписаться от ${p.name}?', 'Отписаться')) {
+        await _act(p, () => n.unfollow(p.id), 'Не удалось отписаться');
+      }
+    } else {
+      await _act(p, () => n.follow(p.id), 'Не удалось подписаться');
+    }
+  }
+
+  Future<void> _removeFollower(SocialPerson p) async {
+    if (!await _confirm('Убрать ${p.name} из подписчиков?', 'Убрать')) return;
+    final n = ref.read(followsProvider.notifier);
+    await _act(p, () => n.removeFollower(p.id), 'Не удалось убрать');
+    if (mounted) setState(() => _people = _people.where((x) => x.id != p.id).toList());
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        backgroundColor: AppColors.background,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: AppColors.textPrimary),
-          onPressed: () => Navigator.of(context).maybePop(),
-        ),
-        title: Text('Друзья', style: AppTypography.screenTitle),
-      ),
-      body: SafeArea(child: _body()),
-    );
-  }
-
-  Widget _body() {
-    final s = ref.watch(friendsProvider);
-    if (!s.loaded) {
+    super.build(context);
+    // Подписки поменялись (здесь, в профиле, событие сервера) — перечитать.
+    ref.listen<int>(socialRevisionProvider, (_, __) {
+      if (mounted && _busy.isEmpty) _load();
+    });
+    _isMine = ref.watch(myUserIdProvider) == widget.userId;
+    if (_loading) {
       return const Center(
         child: CircularProgressIndicator(
           color: AppColors.terracotta,
@@ -85,7 +262,12 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> {
         ),
       );
     }
-    if (s.failed && s.friends.isEmpty && s.requests.isEmpty) {
+    if (_notFound) {
+      return Center(
+        child: Text('Список недоступен', style: AppTypography.bodyMedium),
+      );
+    }
+    if (_failed) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -93,7 +275,10 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> {
             Text('Не удалось загрузить список', style: AppTypography.bodyMedium),
             const SizedBox(height: 8),
             TextButton(
-              onPressed: () => ref.read(friendsProvider.notifier).load(),
+              onPressed: () {
+                setState(() => _loading = true);
+                _load();
+              },
               child: Text(
                 'Повторить',
                 style: AppTypography.bodyMedium.copyWith(
@@ -107,75 +292,219 @@ class _FriendsScreenState extends ConsumerState<FriendsScreen> {
     }
     return RefreshIndicator(
       color: AppColors.terracotta,
-      onRefresh: () => ref.read(friendsProvider.notifier).load(),
+      onRefresh: _load,
       child: ListView(
+        controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(
           AppSpacing.screenPadding,
-          4,
+          8,
           AppSpacing.screenPadding,
           32,
         ),
         children: [
-          if (s.requests.isNotEmpty) ...[
-            SocialSectionLabel('Заявки · ${s.requests.length}'),
-            for (final r in s.requests)
-              _RequestCard(
-                request: r,
-                busy: _busy.contains(r.id),
-                onOpen: () => _open(r.from),
-                onAccept: () => _answer(r, true),
-                onDecline: () => _answer(r, false),
-              ),
-            const SizedBox(height: 14),
-          ],
-          if (s.friends.isNotEmpty) ...[
-            SocialSectionLabel('Друзья · ${s.friends.length}'),
-            SocialCard(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                children: [
-                  for (var i = 0; i < s.friends.length; i++)
-                    _FriendRow(
-                      person: s.friends[i],
-                      divider: i < s.friends.length - 1,
-                      onTap: () => _open(s.friends[i]),
-                    ),
-                ],
+          if (_people.isEmpty) ..._empty(context),
+          for (final p in _people)
+            _PersonRow(
+              person: p,
+              busy: _busy.contains(p.id),
+              onOpen: () => context.push(Routes.userProfile(p.id)),
+              onToggle: () => _toggle(p),
+              onRemove: _isMine && !widget.following ? () => _removeFollower(p) : null,
+            ),
+          if (_loadingMore)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Center(
+                child: CircularProgressIndicator(
+                  color: AppColors.terracotta,
+                  strokeWidth: 2,
+                ),
               ),
             ),
-            const SizedBox(height: 14),
-          ],
-          if (s.friends.isEmpty && s.requests.isEmpty) ...[
-            const SizedBox(height: 24),
-            const Icon(
-              Icons.people_outline,
-              size: 44,
-              color: AppColors.textTertiary,
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'Пока нет друзей',
-              style: AppTypography.bodyMedium,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Откройте профиль участницы — нажмите на её аватар в чате '
-              'клуба — и добавьте её в друзья',
-              style: AppTypography.caption,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 20),
-          ],
-          _FindMembersCard(onTap: () => context.go(Routes.club)),
         ],
+      ),
+    );
+  }
+
+  List<Widget> _empty(BuildContext context) {
+    final String title;
+    final String? hint;
+    if (_isMine) {
+      title = widget.following ? 'Вы ещё ни на кого не подписаны' : 'Пока нет подписчиков';
+      hint = widget.following
+          ? 'Откройте профиль участницы — нажмите на её аватар в чате клуба или в ленте — и подпишитесь'
+          : 'Когда кто-то подпишется на вас, она появится здесь';
+    } else {
+      title = widget.following ? 'Пока ни на кого не подписана' : 'Пока нет подписчиков';
+      hint = null;
+    }
+    return [
+      const SizedBox(height: 24),
+      const Icon(Icons.people_outline, size: 44, color: AppColors.textTertiary),
+      const SizedBox(height: 10),
+      Text(title, style: AppTypography.bodyMedium, textAlign: TextAlign.center),
+      if (hint != null) ...[
+        const SizedBox(height: 4),
+        Text(hint, style: AppTypography.caption, textAlign: TextAlign.center),
+      ],
+      const SizedBox(height: 20),
+      if (_isMine && widget.following)
+        _FindMembersCard(onTap: () => context.go(Routes.club)),
+    ];
+  }
+}
+
+/// Мой id (из профиля) — понять, что список свой.
+final myUserIdProvider = Provider<String?>((ref) {
+  return ref.watch(profileProvider).valueOrNull?.id;
+});
+
+/// Строка списка: аватар, имя, кнопка подписки, в своих подписчиках —
+/// крестик «убрать». С крупным шрифтом кнопка уходит под имя.
+class _PersonRow extends StatelessWidget {
+  const _PersonRow({
+    required this.person,
+    required this.busy,
+    required this.onOpen,
+    required this.onToggle,
+    this.onRemove,
+  });
+
+  final SocialPerson person;
+  final bool busy;
+  final VoidCallback onOpen;
+  final VoidCallback onToggle;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = person;
+    final button = p.isMe
+        ? null
+        : FollowButton(
+            iFollow: p.iFollow,
+            followsMe: p.followsMe,
+            compact: true,
+            onTap: busy ? null : onToggle,
+          );
+    final large = AppTextScale.isLarge(context);
+    final name = Text(
+      p.name,
+      style: AppTypography.bodyLargeMedium,
+      maxLines: large ? 2 : 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    return InkWell(
+      onTap: onOpen,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: AppColors.surfaceMedium)),
+        ),
+        child: Row(
+          crossAxisAlignment: large ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+          children: [
+            SocialAvatar(name: p.name, avatarUrl: p.avatarUrl),
+            const SizedBox(width: 12),
+            Expanded(
+              child: large && button != null
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        name,
+                        const SizedBox(height: 8),
+                        button,
+                      ],
+                    )
+                  : name,
+            ),
+            if (!large && button != null) ...[
+              const SizedBox(width: 8),
+              button,
+            ],
+            if (onRemove != null)
+              IconButton(
+                tooltip: 'Убрать из подписчиков',
+                icon: const Icon(Icons.close, size: 20, color: AppColors.textSecondary),
+                onPressed: busy ? null : onRemove,
+              ),
+          ],
+        ),
       ),
     );
   }
 }
 
-/// Мелкий серый заголовок раздела: «ЗАЯВКИ · 1», «ЦИТАТЫ».
+/// Кнопка подписки, как в Instagram: «Подписаться» (залитая),
+/// «Подписаться в ответ», если она подписана на меня, «Вы подписаны»
+/// (с рамкой). compact — узкая, для строки списка.
+class FollowButton extends StatelessWidget {
+  const FollowButton({
+    super.key,
+    required this.iFollow,
+    required this.followsMe,
+    required this.onTap,
+    this.compact = false,
+  });
+
+  final bool iFollow;
+  final bool followsMe;
+  final VoidCallback? onTap;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = iFollow
+        ? 'Вы подписаны'
+        : (followsMe ? 'Подписаться в ответ' : 'Подписаться');
+    if (!compact) {
+      return SocialButton(
+        label: label,
+        filled: !iFollow,
+        icon: iFollow
+            ? const Icon(Icons.check, size: 18, color: AppColors.success)
+            : null,
+        onTap: onTap,
+      );
+    }
+    final style = AppTypography.bodyMedium.copyWith(
+      fontSize: 14,
+      fontWeight: FontWeight.w700,
+      color: iFollow ? AppColors.textPrimary : Colors.white,
+    );
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppSpacing.radiusButton),
+    );
+    const pad = EdgeInsets.symmetric(horizontal: 12, vertical: 6);
+    final text = Text(label, style: style, textAlign: TextAlign.center);
+    if (iFollow) {
+      return OutlinedButton(
+        onPressed: onTap,
+        style: OutlinedButton.styleFrom(
+          backgroundColor: AppColors.cardBackground,
+          side: const BorderSide(color: AppColors.border),
+          minimumSize: const Size(0, 36),
+          padding: pad,
+          shape: shape,
+        ),
+        child: text,
+      );
+    }
+    return FilledButton(
+      onPressed: onTap,
+      style: FilledButton.styleFrom(
+        backgroundColor: AppColors.terracotta,
+        minimumSize: const Size(0, 36),
+        padding: pad,
+        shape: shape,
+      ),
+      child: text,
+    );
+  }
+}
+
+/// Мелкий серый заголовок раздела: «ПОЛКА», «ЦИТАТЫ».
 class SocialSectionLabel extends StatelessWidget {
   const SocialSectionLabel(this.text, {super.key});
 
@@ -278,93 +607,6 @@ class SocialAvatar extends StatelessWidget {
   }
 }
 
-class _RequestCard extends StatelessWidget {
-  const _RequestCard({
-    required this.request,
-    required this.busy,
-    required this.onOpen,
-    required this.onAccept,
-    required this.onDecline,
-  });
-
-  final FriendRequestItem request;
-  final bool busy;
-  final VoidCallback onOpen;
-  final VoidCallback onAccept;
-  final VoidCallback onDecline;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = request.from;
-    final accept = SocialButton(
-      label: 'Принять',
-      filled: true,
-      onTap: busy ? null : onAccept,
-    );
-    final decline = SocialButton(
-      label: 'Отклонить',
-      filled: false,
-      onTap: busy ? null : onDecline,
-    );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: SocialCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            InkWell(
-              onTap: onOpen,
-              borderRadius: BorderRadius.circular(12),
-              child: Row(
-                children: [
-                  SocialAvatar(name: p.name, avatarUrl: p.avatarUrl, size: 52),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          p.name,
-                          style: AppTypography.bodyLargeMedium.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Хочет добавить вас в друзья',
-                          style: AppTypography.caption.copyWith(
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            // С крупным шрифтом кнопки встают друг под другом.
-            if (AppTextScale.isLarge(context)) ...[
-              accept,
-              const SizedBox(height: 10),
-              decline,
-            ] else
-              Row(
-                children: [
-                  Expanded(child: accept),
-                  const SizedBox(width: 10),
-                  Expanded(child: decline),
-                ],
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// Кнопка в духе приложения: залитая бордовая или белая с рамкой.
 class SocialButton extends StatelessWidget {
   const SocialButton({
@@ -421,52 +663,6 @@ class SocialButton extends StatelessWidget {
         shape: shape,
       ),
       child: child,
-    );
-  }
-}
-
-class _FriendRow extends StatelessWidget {
-  const _FriendRow({
-    required this.person,
-    required this.divider,
-    required this.onTap,
-  });
-
-  final SocialPerson person;
-  final bool divider;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        decoration: BoxDecoration(
-          border: divider
-              ? const Border(bottom: BorderSide(color: AppColors.surfaceMedium))
-              : null,
-        ),
-        child: Row(
-          children: [
-            SocialAvatar(name: person.name, avatarUrl: person.avatarUrl),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                person.name,
-                style: AppTypography.bodyLargeMedium,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const Icon(
-              Icons.chevron_right,
-              size: 20,
-              color: AppColors.textSecondary,
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
