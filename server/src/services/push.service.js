@@ -40,6 +40,8 @@ const PERSIST_TYPES = new Set([
   // Друзья (F3, 27.11.2026): заявка и «приняла заявку» — в ленту.
   'friend_request',
   'friend_accepted',
+  // Подписки (19.12.2026): «подписалась на вас» — в ленту.
+  'new_follower',
   'ai_ready',
   'weekly_report',
   'monthly_report',
