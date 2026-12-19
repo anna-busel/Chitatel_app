@@ -150,7 +150,7 @@ jest.mock('../src/models/FeedLike', () => global.__FEED_STORE__({ __prefix: '6e'
 jest.mock('../src/models/User', () => global.__FEED_STORE__({ __prefix: '6b' }));
 jest.mock('../src/models/Book', () => global.__FEED_STORE__({ __prefix: '6c' }));
 jest.mock('../src/models/ShelfItem', () => global.__FEED_STORE__({ __prefix: '6d', removedAt: null, bookId: null }));
-jest.mock('../src/models/Friendship', () => global.__FEED_STORE__({ __prefix: '60' }));
+jest.mock('../src/models/Follow', () => global.__FEED_STORE__({ __prefix: '60' }, { unique: ['followerId', 'followingId'] }));
 jest.mock('../src/models/Review', () => ({}));
 jest.mock('../src/models/Report', () => global.__FEED_STORE__({ __prefix: '61' }, { unique: ['reporterUserId', 'targetType', 'targetId'] }));
 
@@ -160,7 +160,7 @@ const FeedLike = require('../src/models/FeedLike');
 const User = require('../src/models/User');
 const Book = require('../src/models/Book');
 const ShelfItem = require('../src/models/ShelfItem');
-const Friendship = require('../src/models/Friendship');
+const Follow = require('../src/models/Follow');
 const Report = require('../src/models/Report');
 const streakService = require('../src/services/streak.service');
 const feedService = require('../src/services/feed.service');
@@ -190,7 +190,7 @@ afterAll((done) => {
 
 const rules = new Date('2026-12-01T00:00:00Z').toISOString();
 beforeEach(() => {
-  for (const m of [FeedPost, FeedLike, User, Book, ShelfItem, Friendship, Report]) {m.__store.length = 0;}
+  for (const m of [FeedPost, FeedLike, User, Book, ShelfItem, Follow, Report]) {m.__store.length = 0;}
   jest.clearAllMocks();
   User.__store.push(
     { _id: A, name: 'Аня', role: 'user', ugcRulesAcceptedAt: rules, blockedUsers: [] },
@@ -374,21 +374,25 @@ describe('лента (H3)', () => {
 });
 
 describe('истории (H3)', () => {
-  test('за 24 часа, по людям: мои, друзья, остальные; фото от старых к новым', async () => {
+  test('за 24 часа, по людям: мои, мои подписки, остальные; фото от старых к новым', async () => {
     seedPost(C, 10);
     const old = seedPost(A, 120);
     const fresh = seedPost(A, 5);
     seedPost(B, 30);
     seedPost(B, 60 * 25); // старше суток — не история
-    Friendship.__store.push({ _id: '600000000000000000000001', requesterId: C, addresseeId: A, status: 'accepted' });
-    // D — друг, но её фото старше суток.
+    // 19.12.2026: я (C) подписана на A; B подписана на меня — это не в счёт.
+    Follow.__store.push({ _id: '600000000000000000000001', followerId: C, followingId: A });
+    Follow.__store.push({ _id: '600000000000000000000002', followerId: B, followingId: C });
+    // D — моя подписка, но её фото старше суток.
+    Follow.__store.push({ _id: '600000000000000000000003', followerId: C, followingId: D });
     seedPost(D, 60 * 30);
 
     const r = await call('GET', '/api/feed/stories', C);
     const groups = r.body.data.stories;
     expect(groups.map((g) => g.author.id)).toEqual([C, A, B]);
     expect(groups[0].isMe).toBe(true);
-    expect(groups[1].isFriend).toBe(true);
+    expect(groups[1].isFollowing).toBe(true);
+    expect(groups[2].isFollowing).toBe(false);
     expect(groups[1].posts.map((p) => p.id)).toEqual([old, fresh]);
     expect(groups[2].posts).toHaveLength(1);
   });
