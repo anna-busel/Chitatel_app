@@ -8,7 +8,6 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../models/app_notification.dart';
 import '../providers/notification_provider.dart';
-import '../../social/providers/friends_provider.dart';
 
 /// Экран уведомлений (MASTER 4.30). Открывается с колокольчика в шапке главной.
 ///
@@ -105,14 +104,6 @@ class NotificationsScreen extends ConsumerWidget {
         children: [
           const SizedBox(height: 2),
           Text(n.body, style: AppTypography.caption),
-          // F3 (27.11.2026): заявку в друзья можно принять прямо в ленте.
-          if (n.type == 'friend_request' &&
-              (n.data['requestId']?.toString() ?? '').isNotEmpty)
-            _FriendRequestActions(
-              requestId: n.data['requestId'].toString(),
-              onDone: () =>
-                  ref.read(notificationsProvider.notifier).markRead(n.id),
-            ),
           const SizedBox(height: 4),
           Text(
             _timeAgo(n.createdAt),
@@ -152,12 +143,14 @@ class NotificationsScreen extends ConsumerWidget {
       // Тариф 2: напоминание о встрече — в клуб, там карточка с «Подключиться».
       case 'club_meeting':
         context.go(Routes.club);
-      // F7 (30.11.2026): дружба → профиль участницы.
+      // Подписка (19.12.2026) и старые уведомления о дружбе (F7) →
+      // профиль участницы, там кнопка «Подписаться в ответ».
+      case 'new_follower':
       case 'friend_request':
       case 'friend_accepted':
         {
           final uid = (n.data['userId'] ?? '').toString();
-          context.push(uid.isNotEmpty ? Routes.userProfile(uid) : Routes.friends);
+          if (uid.isNotEmpty) context.push(Routes.userProfile(uid));
         }
       // K2: о покупке — экран книги / пейвол клуба (на Android — клуб).
       case 'purchase':
@@ -199,6 +192,7 @@ class NotificationsScreen extends ConsumerWidget {
         return (Icons.videocam_outlined, AppColors.terracotta);
       case 'purchase':
         return (Icons.local_offer_outlined, AppColors.terracotta);
+      case 'new_follower':
       case 'friend_request':
         return (Icons.person_add_alt_1_outlined, AppColors.terracotta);
       case 'friend_accepted':
@@ -280,96 +274,6 @@ class _ErrorView extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// Кнопки «Принять / Отклонить» у заявки в друзья (F3, 27.11.2026).
-/// После ответа вместо кнопок — короткий итог.
-class _FriendRequestActions extends ConsumerStatefulWidget {
-  const _FriendRequestActions({required this.requestId, required this.onDone});
-  final String requestId;
-  final VoidCallback onDone;
-
-  @override
-  ConsumerState<_FriendRequestActions> createState() =>
-      _FriendRequestActionsState();
-}
-
-class _FriendRequestActionsState extends ConsumerState<_FriendRequestActions> {
-  bool _busy = false;
-  String? _result;
-
-  Future<void> _answer(bool accept) async {
-    setState(() => _busy = true);
-    try {
-      // 05.12.2026: через общее состояние друзей — список «Друзья», точка
-      // на вкладке и открытые профили обновляются сразу.
-      final friends = ref.read(friendsProvider.notifier);
-      if (accept) {
-        await friends.accept(widget.requestId);
-      } else {
-        await friends.decline(widget.requestId);
-      }
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _result = accept ? 'Вы теперь друзья' : 'Заявка отклонена';
-      });
-      widget.onDone();
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _result = 'Заявка уже неактуальна';
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // 06.12.2026: заявку уже приняли или отклонили в другом месте (профиль,
-    // список друзей, другой телефон) — кнопки больше не показываем.
-    final friends = ref.watch(friendsProvider);
-    if (_result == null &&
-        !_busy &&
-        friends.loaded &&
-        !friends.failed &&
-        !friends.requests.any((r) => r.id == widget.requestId)) {
-      return const SizedBox.shrink();
-    }
-    if (_result != null) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 6),
-        child: Text(
-          _result!,
-          style: AppTypography.small.copyWith(color: AppColors.textSecondary),
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Row(
-        children: [
-          TextButton(
-            onPressed: _busy ? null : () => _answer(true),
-            child: Text(
-              'Принять',
-              style: AppTypography.bodyMedium
-                  .copyWith(color: AppColors.terracotta),
-            ),
-          ),
-          const SizedBox(width: 8),
-          TextButton(
-            onPressed: _busy ? null : () => _answer(false),
-            child: Text(
-              'Отклонить',
-              style: AppTypography.bodyMedium
-                  .copyWith(color: AppColors.textSecondary),
-            ),
-          ),
-        ],
       ),
     );
   }
