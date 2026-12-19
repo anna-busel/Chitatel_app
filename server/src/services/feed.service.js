@@ -8,7 +8,7 @@ const FeedLike = require('../models/FeedLike');
 const User = require('../models/User');
 const Book = require('../models/Book');
 const ShelfItem = require('../models/ShelfItem');
-const Friendship = require('../models/Friendship');
+const { followingIds } = require('./follow.service');
 const imageService = require('./image.service');
 const streakService = require('./streak.service');
 
@@ -208,7 +208,7 @@ async function listFeed(meId, { cursor = null, userId = null, limit = PAGE_SIZE 
 
 /**
  * H3: GET /api/feed/stories — фото за последние 24 часа, по людям. Сначала
- * мои, потом друзья, потом остальные; внутри групп — у кого новее. Фото в
+ * мои, потом тех, на кого я подписана (19.12.2026, было: друзья), потом остальные; внутри групп — у кого новее. Фото в
  * группе — от старых к новым (как листают истории). Какие истории уже
  * просмотрены, помнит приложение.
  */
@@ -220,13 +220,7 @@ async function listStories(meId, now = new Date()) {
   const rows = await FeedPost.find(filter).sort({ createdAt: -1 }).limit(500).lean();
   if (rows.length === 0) {return [];}
 
-  const friends = await Friendship.find({
-    status: 'accepted',
-    $or: [{ requesterId: meId }, { addresseeId: meId }],
-  }).select('requesterId addresseeId').lean();
-  const friendIds = new Set(friends.map((f) => (
-    String(f.requesterId) === String(meId) ? String(f.addresseeId) : String(f.requesterId)
-  )));
+  const followIds = await followingIds(meId);
 
   const groups = new Map();
   for (const p of rows) {
@@ -236,7 +230,7 @@ async function listStories(meId, now = new Date()) {
   }
   const rank = (uid) => {
     if (uid === String(meId)) {return 0;}
-    return friendIds.has(uid) ? 1 : 2;
+    return followIds.has(uid) ? 1 : 2;
   };
   const ordered = [...groups.entries()]
     .sort((a, b) => (rank(a[0]) - rank(b[0]))
@@ -251,7 +245,7 @@ async function listStories(meId, now = new Date()) {
     return {
       author: items[0].author,
       isMe: uid === String(meId),
-      isFriend: friendIds.has(uid),
+      isFollowing: followIds.has(uid),
       latestAt: posts[0].createdAt,
       posts: items,
     };
