@@ -352,12 +352,13 @@ class PushService {
       case 'qa_digest':
         _ref.read(clubOpenChatRequestProvider.notifier).state = true;
         router.go(Routes.club);
-      // F7 (30.11.2026): заявка в друзья / принятая заявка → профиль.
+      // Новая подписчица (19.12.2026) и старые пуши о дружбе (F7) → профиль.
+      case 'new_follower':
       case 'friend_request':
       case 'friend_accepted':
         {
           final uid = (data['userId'] ?? '').toString();
-          openOverHome(uid.isNotEmpty ? Routes.userProfile(uid) : Routes.friends);
+          openOverHome(uid.isNotEmpty ? Routes.userProfile(uid) : Routes.notifications);
         }
       // K2: пуш о покупке — экран книги / пейвол клуба (на Android — клуб).
       case 'purchase':
