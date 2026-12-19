@@ -59,12 +59,15 @@ class Routes {
   /// открывает приложение по Universal Links / App Links на этом пути.
   static const String messageLinkPath = '/m/:messageId';
 
-  /// Друзья: заявки и список (F6, 30.11.2026).
-  static const String friends = '/friends';
-
   /// Профиль участницы (F5/F6, 30.11.2026).
   static String userProfile(String userId) => '/user/$userId';
   static const String userProfilePath = '/user/:id';
+
+  /// Подписчики и подписки участницы (19.12.2026, вместо «Друзей»):
+  /// /user/<id>/follows, вкладка «Подписки» — ?tab=following.
+  static String userFollows(String userId, {bool following = false}) =>
+      '/user/$userId/follows${following ? '?tab=following' : ''}';
+  static const String userFollowsPath = '/user/:id/follows';
 
   // — Дневник (Фаза 5) —
 
