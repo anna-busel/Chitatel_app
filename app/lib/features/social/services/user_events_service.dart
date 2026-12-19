@@ -12,10 +12,10 @@ import '../providers/friends_provider.dart';
 ///
 /// Пока пользователь вошёл, приложение держит одно подключение Socket.io без
 /// клуба: сервер кладёт его в личную комнату `user:<id>` и присылает туда
-/// `friends:changed` — пришла заявка, её приняли или отклонили, удалили из
-/// друзей, заблокировали. В ответ перечитываем друзей и заявки
-/// ([friendsProvider]) — меняются список «Друзья», точка на вкладке
-/// «Профиль», карточка на вкладке и открытые профили.
+/// `friends:changed` — с 19.12.2026 кто-то подписался или отписался, убрал
+/// из подписчиков, заблокировал. В ответ перечитываем мои числа
+/// ([followsProvider]) — меняются карточка на вкладке «Профиль», открытые
+/// профили и списки подписчиков.
 ///
 /// Переподключение — как у чата клуба (club_socket_service.dart): нарастающие
 /// паузы, токен заново из хранилища на каждой попытке, сразу при возврате из
@@ -24,7 +24,7 @@ import '../providers/friends_provider.dart';
 final userEventsProvider = Provider<UserEventsService>((ref) {
   final service = UserEventsService(
     ref.read(secureStorageProvider),
-    onChanged: () => ref.read(friendsProvider.notifier).changed(),
+    onChanged: () => ref.read(followsProvider.notifier).changed(),
   );
   ref.listen<AuthState>(
     authProvider,
@@ -35,7 +35,7 @@ final userEventsProvider = Provider<UserEventsService>((ref) {
           next.status == AuthStatus.initial) {
         service.stop();
         // Не во время сборки виджетов — следующим микрошагом.
-        Future.microtask(() => ref.read(friendsProvider.notifier).clear());
+        Future.microtask(() => ref.read(followsProvider.notifier).clear());
       }
     },
     fireImmediately: true,

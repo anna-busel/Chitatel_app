@@ -1,55 +1,50 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/social_service.dart';
 
-/// Друзья и входящие заявки — одно состояние на всё приложение (05.12.2026).
+/// Мои подписки, как в Instagram (19.12.2026, вместо друзей и заявок) —
+/// одно состояние на всё приложение.
 ///
-/// Раньше каждый экран держал свою копию: приняли заявку в профиле —
-/// список «Друзья» и вкладка «Профиль» показывали старое до перезахода.
-/// Теперь экраны читают [friendsProvider], а любое действие (принять,
-/// отклонить, удалить, отправить) и событие сервера `friends:changed`
-/// перечитывают его, и всё меняется сразу.
-class FriendsState {
-  const FriendsState({
-    this.friends = const [],
-    this.requests = const [],
+/// Здесь числа «подписчики / подписки» для вкладки «Профиль» и действия:
+/// подписаться, отписаться, убрать подписчицу. После любого действия и
+/// события сервера `friends:changed` (кто-то подписался или отписался)
+/// числа перечитываются, а открытые профили и списки обновляются через
+/// [socialRevisionProvider].
+class FollowsState {
+  const FollowsState({
+    this.followers = 0,
+    this.following = 0,
     this.loaded = false,
     this.failed = false,
   });
 
-  final List<SocialPerson> friends;
-  final List<FriendRequestItem> requests;
+  final int followers;
+  final int following;
 
-  /// Хотя бы раз загрузили (до этого экраны показывают загрузку).
+  /// Хотя бы раз загрузили.
   final bool loaded;
 
-  /// Последняя загрузка не удалась (старые данные остаются на экране).
+  /// Последняя загрузка не удалась (старые числа остаются на экране).
   final bool failed;
 
-  FriendsState copyWith({
-    List<SocialPerson>? friends,
-    List<FriendRequestItem>? requests,
-    bool? loaded,
-    bool? failed,
-  }) =>
-      FriendsState(
-        friends: friends ?? this.friends,
-        requests: requests ?? this.requests,
+  FollowsState copyWith({bool? loaded, bool? failed}) => FollowsState(
+        followers: followers,
+        following: following,
         loaded: loaded ?? this.loaded,
         failed: failed ?? this.failed,
       );
 }
 
-final friendsProvider =
-    StateNotifierProvider<FriendsNotifier, FriendsState>((ref) {
-  return FriendsNotifier(ref);
+final followsProvider =
+    StateNotifierProvider<FollowsNotifier, FollowsState>((ref) {
+  return FollowsNotifier(ref);
 });
 
-/// Счётчик изменений дружбы: открытые профили слушают его и перечитываются
-/// (статус «Вы друзья / Заявка отправлена», число друзей).
+/// Счётчик изменений подписок: открытые профили и списки слушают его и
+/// перечитываются (кнопка «Подписаться / Вы подписаны», числа).
 final socialRevisionProvider = StateProvider<int>((ref) => 0);
 
-class FriendsNotifier extends StateNotifier<FriendsState> {
-  FriendsNotifier(this._ref) : super(const FriendsState());
+class FollowsNotifier extends StateNotifier<FollowsState> {
+  FollowsNotifier(this._ref) : super(const FollowsState());
 
   final Ref _ref;
   Future<void>? _inFlight;
@@ -57,8 +52,8 @@ class FriendsNotifier extends StateNotifier<FriendsState> {
 
   SocialService get _social => _ref.read(socialServiceProvider);
 
-  /// Перечитать друзей и заявки. Параллельные вызовы склеиваются: если
-  /// загрузка уже идёт, после неё будет ровно ещё одна.
+  /// Перечитать мои числа. Параллельные вызовы склеиваются: если загрузка
+  /// уже идёт, после неё будет ровно ещё одна.
   Future<void> load() {
     if (_inFlight != null) {
       _again = true;
@@ -74,14 +69,11 @@ class FriendsNotifier extends StateNotifier<FriendsState> {
       do {
         _again = false;
         try {
-          final results = await Future.wait([
-            _social.fetchFriends(),
-            _social.fetchRequests(),
-          ]);
+          final c = await _social.fetchCounts();
           if (!mounted) return;
-          state = FriendsState(
-            friends: results[0] as List<SocialPerson>,
-            requests: results[1] as List<FriendRequestItem>,
+          state = FollowsState(
+            followers: c.followers,
+            following: c.following,
             loaded: true,
           );
         } catch (_) {
@@ -94,7 +86,7 @@ class FriendsNotifier extends StateNotifier<FriendsState> {
     }
   }
 
-  /// Что-то поменялось — перечитать список и открытые профили.
+  /// Что-то поменялось — перечитать числа и открытые профили и списки.
   Future<void> changed() async {
     if (!mounted) return;
     _ref.read(socialRevisionProvider.notifier).state++;
@@ -104,50 +96,31 @@ class FriendsNotifier extends StateNotifier<FriendsState> {
   /// Выход из аккаунта — чужие данные не держим.
   void clear() {
     if (!mounted) return;
-    state = const FriendsState();
+    state = const FollowsState();
   }
 
-  Future<void> accept(String requestId) async {
-    // Заявка исчезает сразу, не дожидаясь сервера.
-    _dropRequest(requestId);
+  Future<FollowState> follow(String userId) async {
     try {
-      await _social.accept(requestId);
+      return await _social.follow(userId);
     } finally {
       await changed();
     }
   }
 
-  Future<void> decline(String requestId) async {
-    _dropRequest(requestId);
+  Future<FollowState> unfollow(String userId) async {
     try {
-      await _social.decline(requestId);
+      return await _social.unfollow(userId);
     } finally {
       await changed();
     }
   }
 
-  /// Удалить из друзей или отозвать свою заявку.
-  Future<void> remove(String userId) async {
+  /// Убрать участницу из моих подписчиков.
+  Future<FollowState> removeFollower(String userId) async {
     try {
-      await _social.remove(userId);
+      return await _social.removeFollower(userId);
     } finally {
       await changed();
     }
-  }
-
-  /// Отправить заявку. Возвращает pending | accepted.
-  Future<String> send(String userId) async {
-    try {
-      return await _social.sendRequest(userId);
-    } finally {
-      await changed();
-    }
-  }
-
-  void _dropRequest(String requestId) {
-    if (!mounted) return;
-    state = state.copyWith(
-      requests: state.requests.where((r) => r.id != requestId).toList(),
-    );
   }
 }
