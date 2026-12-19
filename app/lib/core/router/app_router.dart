@@ -50,7 +50,6 @@ import '../../features/club/screens/message_link_screen.dart';
 import '../../features/shelf/screens/add_shelf_book_screen.dart';
 import '../../features/social/screens/friends_screen.dart';
 import '../../features/social/screens/user_profile_screen.dart';
-import '../../features/social/providers/friends_provider.dart';
 import '../../features/social/services/user_events_service.dart';
 
 // — Key для ShellRoute navigator —
@@ -402,11 +401,15 @@ final routerProvider = Provider<GoRouter>((ref) {
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const PurchaseEmailScreen(),
       ),
-      // Друзья и профиль участницы (F5/F6, 30.11.2026).
+      // Профиль участницы (F5/F6, 30.11.2026); подписчики и подписки — вместо
+      // «Друзей» (19.12.2026).
       GoRoute(
-        path: Routes.friends,
+        path: Routes.userFollowsPath,
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const FriendsScreen(),
+        builder: (context, state) => FollowListScreen(
+          userId: state.pathParameters['id'] ?? '',
+          initialFollowing: state.uri.queryParameters['tab'] == 'following',
+        ),
       ),
       GoRoute(
         path: Routes.userProfilePath,
@@ -441,7 +444,6 @@ bool _authRequiresAccount(String location) {
     Routes.deleteAccount,
     Routes.changePassword,
     Routes.purchaseEmail,
-    Routes.friends,
   ];
   if (authOnly.contains(location)) return true;
   // Анализ цитаты — с path-параметром (/analysis/:quoteId).
@@ -485,9 +487,9 @@ class _ScaffoldWithBottomBar extends StatelessWidget {
           const MiniPlayer(),
           // V4 (1.0.5): точка на «Клубе», если в чатах клубов есть новые.
           // Первое чтение clubUnreadProvider здесь же запускает подсчёт.
-          // 05.12.2026: точка на «Профиле» — входящие заявки в друзья.
           // userEventsProvider держит личное подключение к серверу, пока
-          // пользователь вошёл: заявки и дружба обновляются сразу.
+          // пользователь вошёл: подписки обновляются сразу (19.12.2026: точки
+          // на «Профиле» больше нет — заявок в друзья не стало).
           Consumer(
             builder: (context, ref, _) {
               ref.watch(userEventsProvider);
@@ -496,9 +498,6 @@ class _ScaffoldWithBottomBar extends StatelessWidget {
                 onTap: (index) => _onTabTap(context, index),
                 clubHasUnread: ref.watch(
                   clubUnreadProvider.select((s) => s.total > 0),
-                ),
-                profileHasDot: ref.watch(
-                  friendsProvider.select((s) => s.requests.isNotEmpty),
                 ),
               );
             },
