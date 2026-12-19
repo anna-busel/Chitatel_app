@@ -3,32 +3,77 @@ import '../../../core/network/api_client.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../../shelf/services/shelf_service.dart';
 
-/// Профили участниц и друзья (UPDATES-PLAN F4–F7, 30.11.2026).
+/// Профили участниц и подписки (UPDATES-PLAN F4–F7, 30.11.2026; с 19.12.2026
+/// подписки, как в Instagram, вместо взаимных друзей).
 ///
-/// Сервер: GET /api/users/:id/profile, /api/friends/*,
+/// Сервер: GET /api/users/:id/profile, /api/follows/*,
 /// PATCH /api/quotes/:id {isPublic}.
 
-/// Участница в списке (друзья, заявки).
+/// Участница в списке (подписчики, подписки, превью в профиле).
 class SocialPerson {
-  const SocialPerson({required this.id, required this.name, this.avatarUrl});
+  const SocialPerson({
+    required this.id,
+    required this.name,
+    this.avatarUrl,
+    this.isMe = false,
+    this.iFollow = false,
+    this.followsMe = false,
+  });
 
   final String id;
   final String name;
   final String? avatarUrl;
 
+  /// Это я (в чужом списке подписчиков).
+  final bool isMe;
+
+  /// Я на неё подписана.
+  final bool iFollow;
+
+  /// Она подписана на меня.
+  final bool followsMe;
+
   factory SocialPerson.fromJson(Map<String, dynamic> json) => SocialPerson(
         id: (json['id'] ?? '').toString(),
         name: (json['name'] ?? '').toString(),
         avatarUrl: json['avatarUrl'] as String?,
+        isMe: json['isMe'] == true,
+        iFollow: json['iFollow'] == true,
+        followsMe: json['followsMe'] == true,
+      );
+
+  SocialPerson copyWith({bool? iFollow, bool? followsMe}) => SocialPerson(
+        id: id,
+        name: name,
+        avatarUrl: avatarUrl,
+        isMe: isMe,
+        iFollow: iFollow ?? this.iFollow,
+        followsMe: followsMe ?? this.followsMe,
       );
 }
 
-/// Входящая заявка в друзья.
-class FriendRequestItem {
-  const FriendRequestItem({required this.id, required this.from});
+/// Страница списка подписчиков или подписок.
+class FollowPage {
+  const FollowPage({required this.people, this.nextCursor});
 
-  final String id;
-  final SocialPerson from;
+  final List<SocialPerson> people;
+  final String? nextCursor;
+}
+
+/// Подписаны ли мы друг на друга (ответ сервера на подписку и отписку).
+class FollowState {
+  const FollowState({required this.iFollow, required this.followsMe});
+
+  final bool iFollow;
+  final bool followsMe;
+}
+
+/// Мои подписчики и подписки (числа) — для вкладки «Профиль».
+class FollowCounts {
+  const FollowCounts({required this.followers, required this.following});
+
+  final int followers;
+  final int following;
 }
 
 /// Обложка книги каталога у цитаты (05.12.2026): те же поля, что у книги,
@@ -85,7 +130,8 @@ class PublicQuote {
       );
 }
 
-/// Статус дружбы со мной: me | none | outgoing | incoming | friends.
+/// Профиль участницы. Подписки (19.12.2026): сколько у неё подписчиков и
+/// подписок, подписана ли я на неё и она на меня.
 class PublicProfile {
   const PublicProfile({
     required this.id,
@@ -94,14 +140,15 @@ class PublicProfile {
     required this.bio,
     required this.isAdmin,
     required this.isMe,
-    required this.friendsCount,
-    required this.friendshipStatus,
-    this.requestId,
+    required this.followersCount,
+    required this.followingCount,
+    required this.iFollow,
+    required this.followsMe,
     required this.quotes,
     this.city,
     this.clubSince,
     this.joinedAt,
-    this.friendsPreview = const [],
+    this.followersPreview = const [],
     this.shelf = const [],
     this.readCount = 0,
     this.streakCurrent = 0,
@@ -113,9 +160,10 @@ class PublicProfile {
   final String bio;
   final bool isAdmin;
   final bool isMe;
-  final int friendsCount;
-  final String friendshipStatus;
-  final String? requestId;
+  final int followersCount;
+  final int followingCount;
+  final bool iFollow;
+  final bool followsMe;
   final List<PublicQuote> quotes;
 
   /// Город — только если участница сама включила «Показывать в профиле».
@@ -127,8 +175,8 @@ class PublicProfile {
   /// Дата регистрации — «С нами с …», если в клубе не была.
   final DateTime? joinedAt;
 
-  /// До 3 друзей для строки под именем (сначала с фото).
-  final List<SocialPerson> friendsPreview;
+  /// До 3 подписчиков для строки под именем (сначала с фото).
+  final List<SocialPerson> followersPreview;
 
   /// Полка (G4, 13.12.2026) и сколько книг на «Прочитала».
   final List<ShelfItem> shelf;
@@ -138,12 +186,12 @@ class PublicProfile {
   final int streakCurrent;
 
   factory PublicProfile.fromJson(Map<String, dynamic> json) {
-    final friendship = (json['friendship'] is Map)
-        ? (json['friendship'] as Map).cast<String, dynamic>()
-        : const <String, dynamic>{};
     final rawQuotes = json['quotes'] is List ? json['quotes'] as List : const [];
-    final rawPreview =
-        json['friendsPreview'] is List ? json['friendsPreview'] as List : const [];
+    final rawPreview = json['followersPreview'] is List
+        ? json['followersPreview'] as List
+        : const [];
+    int count(String key) =>
+        (json[key] is num) ? (json[key] as num).toInt() : 0;
     final joined = json['joinedAt'];
     final city = (json['city'] ?? '').toString().trim();
     final since = (json['clubSince'] ?? '').toString();
@@ -154,11 +202,10 @@ class PublicProfile {
       bio: (json['bio'] ?? '').toString(),
       isAdmin: json['isAdmin'] == true,
       isMe: json['isMe'] == true,
-      friendsCount: (json['friendsCount'] is num)
-          ? (json['friendsCount'] as num).toInt()
-          : 0,
-      friendshipStatus: (friendship['status'] ?? 'none').toString(),
-      requestId: friendship['requestId'] as String?,
+      followersCount: count('followersCount'),
+      followingCount: count('followingCount'),
+      iFollow: json['iFollow'] == true,
+      followsMe: json['followsMe'] == true,
       quotes: rawQuotes
           .whereType<Map>()
           .map((q) => PublicQuote.fromJson(q.cast<String, dynamic>()))
@@ -166,7 +213,7 @@ class PublicProfile {
       city: city.isEmpty ? null : city,
       clubSince: since.isEmpty ? null : since,
       joinedAt: joined is String ? DateTime.tryParse(joined) : null,
-      friendsPreview: rawPreview
+      followersPreview: rawPreview
           .whereType<Map>()
           .map((m) => SocialPerson.fromJson(m.cast<String, dynamic>()))
           .toList(),
@@ -237,51 +284,65 @@ class SocialService {
     );
   }
 
-  Future<List<SocialPerson>> fetchFriends() async {
-    final res = await _api.dio.get(ApiEndpoints.friends);
-    final list = _data(res.data)['friends'];
-    if (list is! List) return const [];
-    return list
-        .whereType<Map>()
-        .map((m) => SocialPerson.fromJson(m.cast<String, dynamic>()))
-        .toList();
+  FollowState _state(dynamic body) {
+    final d = _data(body);
+    return FollowState(
+      iFollow: d['iFollow'] == true,
+      followsMe: d['followsMe'] == true,
+    );
   }
 
-  Future<List<FriendRequestItem>> fetchRequests() async {
-    final res = await _api.dio.get(ApiEndpoints.friendRequests);
-    final list = _data(res.data)['requests'];
-    if (list is! List) return const [];
-    return list.whereType<Map>().map((m) {
-      final from = m['from'] is Map
-          ? (m['from'] as Map).cast<String, dynamic>()
-          : const <String, dynamic>{};
-      return FriendRequestItem(
-        id: (m['id'] ?? '').toString(),
-        from: SocialPerson.fromJson(from),
-      );
-    }).toList();
+  /// Мои подписчики и подписки (числа).
+  Future<FollowCounts> fetchCounts() async {
+    final res = await _api.dio.get(ApiEndpoints.followCounts);
+    final d = _data(res.data);
+    int n(String k) => (d[k] is num) ? (d[k] as num).toInt() : 0;
+    return FollowCounts(
+      followers: n('followersCount'),
+      following: n('followingCount'),
+    );
   }
 
-  /// Отправить заявку. Возвращает статус: pending | accepted.
-  Future<String> sendRequest(String userId) async {
+  /// Подписчики (following: false) или подписки (following: true) участницы.
+  Future<FollowPage> fetchFollowList(
+    String userId, {
+    required bool following,
+    String? cursor,
+  }) async {
+    final res = await _api.dio.get(
+      ApiEndpoints.followList(userId, following: following),
+      queryParameters: {if (cursor != null) 'cursor': cursor},
+    );
+    final d = _data(res.data);
+    final list = d['people'] is List ? d['people'] as List : const [];
+    return FollowPage(
+      people: list
+          .whereType<Map>()
+          .map((m) => SocialPerson.fromJson(m.cast<String, dynamic>()))
+          .toList(),
+      nextCursor: d['nextCursor'] as String?,
+    );
+  }
+
+  /// Подписаться.
+  Future<FollowState> follow(String userId) async {
     final res = await _api.dio.post(
-      ApiEndpoints.friendRequests,
+      ApiEndpoints.follows,
       data: {'userId': userId},
     );
-    return (_data(res.data)['status'] ?? 'pending').toString();
+    return _state(res.data);
   }
 
-  Future<void> accept(String requestId) async {
-    await _api.dio.post(ApiEndpoints.friendRequestAccept(requestId));
+  /// Отписаться.
+  Future<FollowState> unfollow(String userId) async {
+    final res = await _api.dio.delete(ApiEndpoints.followUser(userId));
+    return _state(res.data);
   }
 
-  Future<void> decline(String requestId) async {
-    await _api.dio.post(ApiEndpoints.friendRequestDecline(requestId));
-  }
-
-  /// Удалить из друзей или отозвать свою заявку.
-  Future<void> remove(String userId) async {
-    await _api.dio.delete(ApiEndpoints.friendRemove(userId));
+  /// Убрать участницу из своих подписчиков.
+  Future<FollowState> removeFollower(String userId) async {
+    final res = await _api.dio.delete(ApiEndpoints.followerRemove(userId));
+    return _state(res.data);
   }
 
   /// «Показывать в профиле» у своей цитаты (F4).
