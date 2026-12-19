@@ -13,6 +13,7 @@ const WeeklyReport = require('../models/WeeklyReport');
 const Progress = require('../models/Progress');
 const ChatReadState = require('../models/ChatReadState');
 const Friendship = require('../models/Friendship');
+const { deleteAllFor: deleteFollowsOf } = require('../services/follow.service');
 const { deleteUserReviews } = require('../services/review.service');
 const { deleteUserShelf } = require('../services/shelf.service');
 const { deleteUserActivity } = require('../services/streak.service');
@@ -211,6 +212,8 @@ router.delete(
       await deleteUserReviews(userId);
       // A4 (30.11.2026): друзья и заявки — в обе стороны.
       await Friendship.deleteMany({ $or: [{ requesterId: userId }, { addresseeId: userId }] });
+      // 19.12.2026: подписки человека и на него.
+      await deleteFollowsOf(userId);
       // A4 (10.12.2026, R4): полка с фото своих книг и дневная активность серии.
       await deleteUserShelf(userId);
       // A4 (18.12.2026, лента H): фото в ленте с файлами и лайки — до

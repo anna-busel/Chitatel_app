@@ -6,11 +6,10 @@ const { requireAuth } = require('../middleware/auth');
 const { success } = require('../utils/response');
 const { AppError } = require('../middleware/error');
 const User = require('../models/User');
-const Friendship = require('../models/Friendship');
+const follows = require('../services/follow.service');
 const Report = require('../models/Report');
 const Quote = require('../models/Quote');
 const Book = require('../models/Book');
-const { emitToUser } = require('../socket');
 const { listShelf } = require('../services/shelf.service');
 const { effectiveStreak } = require('../services/streak.service');
 
@@ -96,10 +95,13 @@ router.get('/blocked', async (req, res, next) => {
  * friendsPreview — до 3 друзей для строки под именем (сначала с фото, потом
  * недавние; заблокированные мной и меня, удалённые, забаненные и служебные —
  * пропускаются); у цитаты из каталога — обложка книги (cover).
+ *
+ * 19.12.2026 (подписки вместо друзей): followersCount, followingCount,
+ * followersPreview (до 3 подписчиц, сначала с фото), iFollow — я подписана,
+ * followsMe — она подписана на меня. friendsCount, friendsPreview и
+ * friendship оставлены для приложения 1.0.7: друзья = взаимные подписки.
  */
 const QUOTES_LIMIT = 30;
-const PREVIEW_LIMIT = 3;
-const PREVIEW_SCAN = 30;
 
 /** Первый месяц клуба «YYYY-MM» из ключей clubMonthsEntitled («2026-7»), иначе null. */
 function clubSince(keys) {
@@ -111,36 +113,6 @@ function clubSince(keys) {
     if (best === null || v < best.v) {best = { v, s: `${m[1]}-${String(m[2]).padStart(2, '0')}` };}
   }
   return best ? best.s : null;
-}
-
-/** До 3 друзей участницы для строки «Друзья: …» под именем. */
-async function friendsPreview(targetId, meBlocked, meId) {
-  const rows = await Friendship.find({
-    status: 'accepted',
-    $or: [{ requesterId: targetId }, { addresseeId: targetId }],
-  })
-    .select('requesterId addresseeId acceptedAt')
-    .sort({ acceptedAt: -1 })
-    .limit(PREVIEW_SCAN)
-    .lean();
-  const ids = rows.map((f) => (String(f.requesterId) === String(targetId) ? f.addresseeId : f.requesterId));
-  if (!ids.length) {return [];}
-  const users = await User.find({ _id: { $in: ids } })
-    .select('name avatarUrl isDeleted isBanned staffOnly blockedUsers')
-    .lean();
-  const byId = new Map(users.map((u) => [String(u._id), u]));
-  const visible = ids
-    .map((id) => byId.get(String(id)))
-    .filter((u) => u && !u.isDeleted && !u.isBanned && !u.staffOnly
-      && !meBlocked.has(String(u._id))
-      && !(u.blockedUsers || []).some((b) => String(b) === meId));
-  const withPhoto = visible.filter((u) => u.avatarUrl);
-  const noPhoto = visible.filter((u) => !u.avatarUrl);
-  return [...withPhoto, ...noPhoto].slice(0, PREVIEW_LIMIT).map((u) => ({
-    id: String(u._id),
-    name: u.name || '',
-    avatarUrl: u.avatarUrl || null,
-  }));
 }
 
 /** Обложки книг каталога для цитат: bookId → { imageUrl, gradientColors, label }. */
@@ -157,12 +129,12 @@ async function quoteCovers(quotes) {
   }]));
 }
 
-function friendshipStatus(row, meId) {
-  if (!row) {return { status: 'none', requestId: null };}
-  if (row.status === 'accepted') {return { status: 'friends', requestId: null };}
-  return String(row.requesterId) === String(meId)
-    ? { status: 'outgoing', requestId: String(row._id) }
-    : { status: 'incoming', requestId: String(row._id) };
+/** Статус «дружбы» для приложения 1.0.7: взаимная подписка = друзья. */
+function friendshipStatus(rel) {
+  if (rel.iFollow && rel.followsMe) {return { status: 'friends', requestId: null };}
+  if (rel.iFollow) {return { status: 'outgoing', requestId: rel.myFollowId };}
+  if (rel.followsMe) {return { status: 'incoming', requestId: rel.theirFollowId };}
+  return { status: 'none', requestId: null };
 }
 
 router.get('/:id/profile', async (req, res, next) => {
@@ -187,12 +159,10 @@ router.get('/:id/profile', async (req, res, next) => {
     }
 
     const isMe = targetId === meId;
-    const [friendsCount, pair, quotes, shelf] = await Promise.all([
-      Friendship.countDocuments({
-        status: 'accepted',
-        $or: [{ requesterId: targetId }, { addresseeId: targetId }],
-      }),
-      isMe ? null : Friendship.findOne({ pairKey: Friendship.pairKeyOf(meId, targetId) }).lean(),
+    const [cnt, rel, mutual, quotes, shelf] = await Promise.all([
+      follows.counts(targetId),
+      isMe ? null : follows.relation(meId, targetId),
+      follows.mutualIds(targetId),
       Quote.find({ userId: targetId, isPublic: true })
         .select('text author bookTitle bookId createdAt')
         .sort({ createdAt: -1 })
@@ -202,7 +172,7 @@ router.get('/:id/profile', async (req, res, next) => {
     ]);
     const meBlocked = new Set(((me && me.blockedUsers) || []).map(String));
     const [preview, covers] = await Promise.all([
-      friendsCount > 0 ? friendsPreview(targetId, meBlocked, meId) : [],
+      cnt.followersCount > 0 ? follows.followersPreview(targetId, meBlocked, meId) : [],
       quoteCovers(quotes),
     ]);
 
@@ -217,9 +187,15 @@ router.get('/:id/profile', async (req, res, next) => {
         city: target.showCity && target.city ? String(target.city).trim() || null : null,
         joinedAt: target.createdAt || null,
         clubSince: target.role === 'admin' ? null : clubSince(target.clubMonthsEntitled),
-        friendsCount,
+        followersCount: cnt.followersCount,
+        followingCount: cnt.followingCount,
+        followersPreview: preview,
+        iFollow: Boolean(rel && rel.iFollow),
+        followsMe: Boolean(rel && rel.followsMe),
+        // Для приложения 1.0.7 (раздел «Друзья»): друзья = взаимные подписки.
+        friendsCount: mutual.length,
         friendsPreview: preview,
-        friendship: isMe ? { status: 'me', requestId: null } : friendshipStatus(pair, meId),
+        friendship: isMe ? { status: 'me', requestId: null } : friendshipStatus(rel),
         readCount: shelf.filter((i) => i.status === 'read').length,
         streakCurrent: effectiveStreak(target),
         shelf,
@@ -270,14 +246,9 @@ router.post('/:id/block', async (req, res, next) => {
       { _id: req.user.userId },
       { $addToSet: { blockedUsers: targetId } }
     );
-    // F2 (27.11.2026): блокировка рвёт дружбу и снимает заявку в обе стороны.
-    const broke = await Friendship.deleteOne({ pairKey: Friendship.pairKeyOf(req.user.userId, targetId) });
-    // 05.12.2026: открытые приложения обоих перечитывают друзей и заявки.
-    if (broke && broke.deletedCount) {
-      const io = req.app && req.app.get ? req.app.get('io') : null;
-      emitToUser(io, req.user.userId, 'friends:changed', {});
-      emitToUser(io, targetId, 'friends:changed', {});
-    }
+    // 19.12.2026: блокировка снимает подписки в обе стороны (было: рвёт дружбу);
+    // открытые приложения обеих перечитывают подписки.
+    await follows.breakBetween(req.user.userId, targetId, (req.app && req.app.get && req.app.get('io')) || null);
 
     return success(res, { blocked: true, userId: targetId });
   } catch (err) {
