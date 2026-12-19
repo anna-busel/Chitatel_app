@@ -34,6 +34,7 @@ const contentReportRoutes = require('./routes/content-reports');
 const profileRoutes = require('./routes/profile');
 const purchaseEmailRoutes = require('./routes/purchase-email');
 const friendsRoutes = require('./routes/friends');
+const followsRoutes = require('./routes/follows');
 const userRoutes = require('./routes/users');
 const shelfRoutes = require('./routes/shelf');
 const streakRoutes = require('./routes/streak');
@@ -147,6 +148,7 @@ app.use('/api/profile/purchase-email', purchaseEmailRoutes);
 app.use('/api/profile', profileRoutes);
 // Друзья (UPDATES-PLAN F2, 27.11.2026).
 app.use('/api/friends', friendsRoutes);
+app.use('/api/follows', followsRoutes);
 
 // Пользователи (Фаза 6, A1): блокировка участника участником, список
 // заблокированных, жалоба на пользователя. Apple Guideline 1.2 (UGC).
