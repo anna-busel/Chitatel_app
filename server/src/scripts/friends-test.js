@@ -1,17 +1,18 @@
 /**
- * Проверка друзей на проде с тестовой «Марией» (FP, 06.12.2026).
- * Запуск из папки server: node src/scripts/friends-test.js status|reset|send|accept|remove
- *   reset  — убрать дружбу и уведомления между тобой и Марией, заполнить её профиль
- *   send   — Мария отправляет тебе заявку (через API, как с телефона)
- *   accept — Мария принимает твою заявку
- *   remove — Мария удаляет тебя из друзей / отзывает заявку
+ * Проверка подписок на проде с тестовой «Марией» (FP 06.12.2026; 19.12.2026 —
+ * подписки как в Instagram вместо друзей).
+ * Запуск из папки server: node src/scripts/friends-test.js status|reset|follow|unfollow|remove
+ *   reset    — убрать подписки и уведомления между тобой и Марией, заполнить её профиль
+ *   follow   — Мария подписывается на тебя (через API, как с телефона)
+ *   unfollow — Мария отписывается от тебя
+ *   remove   — Мария убирает тебя из своих подписчиц
  * Трогает только два аккаунта ниже. Марию удалить после проверки.
  */
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
 const User = require('../models/User');
-const Friendship = require('../models/Friendship');
+const Follow = require('../models/Follow');
 const Notification = require('../models/Notification');
 const Quote = require('../models/Quote');
 const Book = require('../models/Book');
@@ -36,13 +37,13 @@ async function api(method, path, body, userId) {
   const me = await User.findOne({ email: ME });
   const maria = await User.findOne({ email: MARIA });
   if (!me || !maria) throw new Error(`нет аккаунта: ${!me ? ME : MARIA}`);
-  const pairKey = Friendship.pairKeyOf(me._id, maria._id);
+  const pair = { $or: [{ followerId: me._id, followingId: maria._id }, { followerId: maria._id, followingId: me._id }] };
 
   if (cmd === 'reset') {
-    const f = await Friendship.deleteMany({ pairKey });
+    const f = await Follow.deleteMany(pair);
     const n = await Notification.deleteMany({
       userId: { $in: [me._id, maria._id] },
-      type: { $in: ['friend_request', 'friend_accepted'] },
+      type: { $in: ['friend_request', 'friend_accepted', 'new_follower'] },
       'data.userId': { $in: [String(me._id), String(maria._id), me._id, maria._id] },
     });
     maria.name = 'Мария';
@@ -56,23 +57,21 @@ async function api(method, path, body, userId) {
       { userId: maria._id, text: 'Все счастливые семьи похожи друг на друга, каждая несчастливая семья несчастлива по-своему.', author: 'Лев Толстой', bookTitle: 'Анна Каренина', isPublic: true },
       ...(book ? [{ userId: maria._id, text: 'Эта мысль из разбора осталась со мной надолго.', author: book.author, bookTitle: book.title, bookId: book._id, isPublic: true }] : []),
     ]);
-    console.log(`сброшено: дружба ${f.deletedCount}, уведомлений ${n.deletedCount}; Мария: город, о себе, цитат ${book ? 2 : 1}`);
-  } else if (cmd === 'send') {
-    const r = await api('POST', '/friends/requests', { userId: String(me._id) }, maria._id);
-    console.log('Мария отправила заявку:', r.status, JSON.stringify(r.body.data || r.body));
-  } else if (cmd === 'accept') {
-    const list = await api('GET', '/friends/requests', null, maria._id);
-    const rq = (list.body.data.requests || []).find((x) => x.from && x.from.id === String(me._id));
-    if (!rq) { console.log('у Марии нет заявки от тебя'); } else {
-      const r = await api('POST', `/friends/requests/${rq.id}/accept`, null, maria._id);
-      console.log('Мария приняла заявку:', r.status, JSON.stringify(r.body.data || r.body));
-    }
+    console.log(`сброшено: подписок ${f.deletedCount}, уведомлений ${n.deletedCount}; Мария: город, о себе, цитат ${book ? 2 : 1}`);
+  } else if (cmd === 'follow') {
+    const r = await api('POST', '/follows', { userId: String(me._id) }, maria._id);
+    console.log('Мария подписалась:', r.status, JSON.stringify(r.body.data || r.body));
+  } else if (cmd === 'unfollow') {
+    const r = await api('DELETE', `/follows/${me._id}`, null, maria._id);
+    console.log('Мария отписалась:', r.status, JSON.stringify(r.body.data || r.body));
   } else if (cmd === 'remove') {
-    const r = await api('DELETE', `/friends/${me._id}`, null, maria._id);
-    console.log('Мария удалила из друзей:', r.status, JSON.stringify(r.body.data || r.body));
+    const r = await api('DELETE', `/follows/followers/${me._id}`, null, maria._id);
+    console.log('Мария убрала тебя из подписчиц:', r.status, JSON.stringify(r.body.data || r.body));
   }
 
-  const f = await Friendship.findOne({ pairKey }).lean();
-  console.log('сейчас:', f ? `${f.status}, заявку отправил(а) ${String(f.requesterId) === String(me._id) ? 'ты' : 'Мария'}` : 'не друзья, заявок нет');
+  const rows = await Follow.find(pair).lean();
+  const mariaFollows = rows.some((r) => String(r.followerId) === String(maria._id));
+  const iFollow = rows.some((r) => String(r.followerId) === String(me._id));
+  console.log(`сейчас: Мария ${mariaFollows ? '' : 'не '}подписана на тебя, ты ${iFollow ? '' : 'не '}подписан на Марию`);
   await mongoose.disconnect();
 })().catch(async (e) => { console.error('ОШИБКА:', e.message); await mongoose.disconnect(); process.exit(1); });
