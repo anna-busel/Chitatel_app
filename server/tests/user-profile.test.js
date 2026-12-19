@@ -1,19 +1,19 @@
 /**
  * Профиль участницы (UPDATES-PLAN F5) и публичные цитаты (F4), 30.11.2026.
  * 10.12.2026 (G2, I): в профиле полка, число прочитанных и серия на сейчас.
+ * 19.12.2026: подписки вместо друзей — счётчики, «я подписана / она на меня»,
+ * для 1.0.7 «друзья» = взаимные подписки. Правила подписок — follows.test.js.
  */
 jest.mock('../src/config/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../src/models/User', () => ({ findById: jest.fn(), find: jest.fn(), updateOne: jest.fn() }));
 jest.mock('../src/models/Report', () => ({ create: jest.fn() }));
-jest.mock('../src/models/Friendship', () => {
-  const M = jest.fn();
-  M.pairKeyOf = (a, b) => [String(a), String(b)].sort().join(':');
-  M.findOne = jest.fn();
-  M.countDocuments = jest.fn();
-  M.deleteOne = jest.fn();
-  M.find = jest.fn();
-  return M;
-});
+jest.mock('../src/services/follow.service', () => ({
+  counts: jest.fn(),
+  relation: jest.fn(),
+  mutualIds: jest.fn(),
+  followersPreview: jest.fn(),
+  breakBetween: jest.fn(),
+}));
 jest.mock('../src/models/Book', () => ({ find: jest.fn() }));
 jest.mock('../src/models/Quote', () => ({
   find: jest.fn(),
@@ -32,7 +32,7 @@ jest.mock('../src/middleware/auth', () => ({
 
 const express = require('express');
 const User = require('../src/models/User');
-const Friendship = require('../src/models/Friendship');
+const follows = require('../src/services/follow.service');
 const Quote = require('../src/models/Quote');
 const Book = require('../src/models/Book');
 const { listShelf } = require('../src/services/shelf.service');
@@ -72,12 +72,14 @@ beforeEach(() => {
   users[A] = { _id: A, name: 'Аня', blockedUsers: [] };
   users[B] = { _id: B, name: 'Вера', avatarUrl: 'https://x/a.jpg', bio: 'Люблю Толстого', role: 'user', blockedUsers: [] };
   User.findById.mockImplementation((id) => chain(users[String(id)] || null));
-  Friendship.countDocuments.mockResolvedValue(3);
-  Friendship.findOne.mockImplementation(() => chain(null));
+  follows.counts.mockResolvedValue({ followersCount: 3, followingCount: 5 });
+  follows.relation.mockResolvedValue({ iFollow: false, followsMe: false, myFollowId: null, theirFollowId: null });
+  follows.mutualIds.mockResolvedValue(['x1', 'x2']);
+  follows.followersPreview.mockResolvedValue([]);
+  follows.breakBetween.mockResolvedValue(0);
   Quote.find.mockImplementation(() => chain([
     { _id: 'q1', text: 'Все счастливые семьи…', author: 'Толстой', bookTitle: 'Анна Каренина', bookId: null, createdAt: new Date('2026-11-01') },
   ]));
-  Friendship.find.mockImplementation(() => chain([]));
   User.find.mockImplementation(() => chain([]));
   Book.find.mockImplementation(() => chain([]));
   listShelf.mockResolvedValue([]);
@@ -92,30 +94,49 @@ async function call(method, path, me, body) {
   return { status: res.status, body: await res.json() };
 }
 
-test('профиль: имя, о себе, друзья, только публичные цитаты, статус дружбы none', async () => {
+test('профиль: имя, о себе, подписчицы и подписки, только публичные цитаты, не подписаны', async () => {
   const r = await call('GET', `/api/users/${B}/profile`, A);
   expect(r.status).toBe(200);
   const p = r.body.data.profile;
-  expect(p).toMatchObject({ id: B, name: 'Вера', bio: 'Люблю Толстого', friendsCount: 3, isMe: false, isAdmin: false });
+  expect(p).toMatchObject({
+    id: B, name: 'Вера', bio: 'Люблю Толстого', isMe: false, isAdmin: false,
+    followersCount: 3, followingCount: 5, iFollow: false, followsMe: false,
+  });
+  expect(follows.counts).toHaveBeenCalledWith(B);
+  expect(follows.relation).toHaveBeenCalledWith(A, B);
+  // Для 1.0.7: «друзья» = взаимные подписки.
+  expect(p.friendsCount).toBe(2);
   expect(p.friendship).toEqual({ status: 'none', requestId: null });
   expect(p.quotes).toEqual([expect.objectContaining({ id: 'q1', text: 'Все счастливые семьи…' })]);
   expect(Quote.find).toHaveBeenCalledWith({ userId: B, isPublic: true });
   expect(p.quotes[0].aiAnalysis).toBeUndefined();
 });
 
-test('статус дружбы: моя заявка → outgoing, её заявка → incoming, друзья → friends', async () => {
-  Friendship.findOne.mockImplementationOnce(() => chain({ _id: 'f1', requesterId: A, addresseeId: B, status: 'pending' }));
-  expect((await call('GET', `/api/users/${B}/profile`, A)).body.data.profile.friendship).toEqual({ status: 'outgoing', requestId: 'f1' });
-  Friendship.findOne.mockImplementationOnce(() => chain({ _id: 'f2', requesterId: B, addresseeId: A, status: 'pending' }));
-  expect((await call('GET', `/api/users/${B}/profile`, A)).body.data.profile.friendship).toEqual({ status: 'incoming', requestId: 'f2' });
-  Friendship.findOne.mockImplementationOnce(() => chain({ _id: 'f3', requesterId: B, addresseeId: A, status: 'accepted' }));
-  expect((await call('GET', `/api/users/${B}/profile`, A)).body.data.profile.friendship.status).toBe('friends');
+test('подписки между нами и статус «дружбы» для 1.0.7', async () => {
+  const rel = (iFollow, followsMe) => follows.relation.mockResolvedValueOnce({
+    iFollow, followsMe, myFollowId: iFollow ? 'm1' : null, theirFollowId: followsMe ? 't1' : null,
+  });
+  const get = async () => (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
+  rel(true, false);
+  let p = await get();
+  expect(p).toMatchObject({ iFollow: true, followsMe: false });
+  expect(p.friendship).toEqual({ status: 'outgoing', requestId: 'm1' });
+  rel(false, true);
+  p = await get();
+  expect(p).toMatchObject({ iFollow: false, followsMe: true });
+  expect(p.friendship).toEqual({ status: 'incoming', requestId: 't1' });
+  rel(true, true);
+  p = await get();
+  expect(p).toMatchObject({ iFollow: true, followsMe: true });
+  expect(p.friendship.status).toBe('friends');
 });
 
 test('свой профиль: isMe, статус me', async () => {
   const p = (await call('GET', `/api/users/${A}/profile`, A)).body.data.profile;
   expect(p.isMe).toBe(true);
   expect(p.friendship.status).toBe('me');
+  expect(p).toMatchObject({ iFollow: false, followsMe: false });
+  expect(follows.relation).not.toHaveBeenCalled();
 });
 
 test('блокировка в любую сторону, удалённый и служебный аккаунт → 404', async () => {
@@ -146,30 +167,26 @@ test('PATCH цитаты: только своя, isPublic обязателен',
   expect((await call('PATCH', '/api/quotes/64a0000000000000000000aa', A, {})).status).toBe(400);
 });
 
-test('05.12: friendsPreview — с фото первыми, до 3, без заблокированных, служебных и удалённых', async () => {
-  const ids = ['64a0000000000000000000c1', '64a0000000000000000000c2', '64a0000000000000000000c3',
-    '64a0000000000000000000c4', '64a0000000000000000000c5', '64a0000000000000000000c6'];
-  Friendship.find.mockImplementation(() => chain(ids.map((id, i) => (
-    i % 2 ? { requesterId: B, addresseeId: id } : { requesterId: id, addresseeId: B }))));
-  users[A].blockedUsers = [ids[3]];
-  User.find.mockImplementation(() => chain([
-    { _id: ids[0], name: 'Без фото 1' },
-    { _id: ids[1], name: 'Служебная', avatarUrl: 'https://x/s.jpg', staffOnly: true },
-    { _id: ids[2], name: 'С фото', avatarUrl: 'https://x/p.jpg' },
-    { _id: ids[3], name: 'Заблокирована мной', avatarUrl: 'https://x/b.jpg' },
-    { _id: ids[4], name: 'Без фото 2' },
-    { _id: ids[5], name: 'Блокирует меня', avatarUrl: 'https://x/m.jpg', blockedUsers: [A] },
-  ]));
-  const p = (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
-  expect(p.friendsPreview.map((f) => f.name)).toEqual(['С фото', 'Без фото 1', 'Без фото 2']);
-  expect(p.friendsPreview[0]).toEqual({ id: ids[2], name: 'С фото', avatarUrl: 'https://x/p.jpg' });
+test('19.12: превью подписчиц — из сервиса подписок, без подписчиц не запрашивается', async () => {
+  const preview = [{ id: 'c1', name: 'С фото', avatarUrl: 'https://x/p.jpg' }];
+  follows.followersPreview.mockResolvedValue(preview);
+  let p = (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
+  expect(p.followersPreview).toEqual(preview);
+  expect(p.friendsPreview).toEqual(preview);
+  expect(follows.followersPreview).toHaveBeenCalledWith(B, expect.any(Set), A);
+  follows.followersPreview.mockClear();
+  follows.counts.mockResolvedValue({ followersCount: 0, followingCount: 2 });
+  p = (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
+  expect(p.followersPreview).toEqual([]);
+  expect(follows.followersPreview).not.toHaveBeenCalled();
 });
 
-test('05.12: без друзей превью не запрашивается', async () => {
-  Friendship.countDocuments.mockResolvedValue(0);
-  const p = (await call('GET', `/api/users/${B}/profile`, A)).body.data.profile;
-  expect(p.friendsPreview).toEqual([]);
-  expect(Friendship.find).not.toHaveBeenCalled();
+test('19.12: блокировка снимает подписки в обе стороны', async () => {
+  User.findById.mockImplementation((id) => chain(users[String(id)] ? { ...users[String(id)], role: 'user' } : null));
+  User.updateOne.mockResolvedValue({});
+  const r = await call('POST', `/api/users/${B}/block`, A);
+  expect(r.status).toBe(200);
+  expect(follows.breakBetween).toHaveBeenCalledWith(A, B, null);
 });
 
 test('05.12: joinedAt и clubSince (первый месяц клуба), у автора клуба clubSince нет', async () => {
