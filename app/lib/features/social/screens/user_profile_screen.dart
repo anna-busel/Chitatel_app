@@ -17,16 +17,18 @@ import '../providers/friends_provider.dart';
 import '../services/social_service.dart';
 import 'friends_screen.dart';
 
-/// Профиль участницы (UPDATES-PLAN F5/F6, 30.11.2026; новый вид 05.12.2026).
+/// Профиль участницы (UPDATES-PLAN F5/F6, 30.11.2026; новый вид 05.12.2026;
+/// подписки, как в Instagram, вместо друзей — 19.12.2026).
 ///
-/// Аватар, счётчики, имя, строка «Город · В клубе с …», «о себе», до трёх
-/// друзей, кнопка дружбы и публичные цитаты с обложками книг каталога.
-/// Меню «⋮»: удалить из друзей / отозвать заявку, пожаловаться, заблокировать
-/// (Apple 1.2 / Google UGC). Анну (автора клуба) заблокировать нельзя —
-/// пункт скрыт, жалоба остаётся. Дружба меняется — профиль перечитывается
-/// сам (socialRevisionProvider).
-/// Открывается из чата, списка участниц клуба, отзывов, уведомлений о
-/// дружбе и из своего профиля («Как меня видят»).
+/// Аватар, счётчики «подписчики · подписки · прочитала», имя, строка
+/// «Город · В клубе с …», серия, «о себе», до трёх подписчиков, кнопка
+/// «Подписаться» / «Подписаться в ответ» / «Вы подписаны» и публичные цитаты
+/// с обложками книг каталога. Меню «⋮»: отписаться, убрать из подписчиков,
+/// пожаловаться, заблокировать (Apple 1.2 / Google UGC). Анну (автора клуба)
+/// заблокировать нельзя — пункт скрыт, жалоба остаётся. Подписки меняются —
+/// профиль перечитывается сам (socialRevisionProvider).
+/// Открывается из чата, списка участниц клуба, ленты, отзывов, уведомлений
+/// о подписке, списков подписчиков и из своего профиля («Как меня видят»).
 class UserProfileScreen extends ConsumerStatefulWidget {
   const UserProfileScreen({super.key, required this.userId});
 
@@ -111,8 +113,8 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
     return ok == true;
   }
 
-  /// Действие с дружбой. Список друзей, вкладка «Профиль» и этот профиль
-  /// перечитываются через friendsProvider.changed().
+  /// Действие с подпиской. Числа на вкладке «Профиль», списки и этот
+  /// профиль перечитываются через followsProvider.changed().
   Future<void> _run(Future<void> Function() action, String fail) async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -122,8 +124,7 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
       if (mounted) {
         final code = ClubApiService.errorCodeFromException(e);
         final text = switch (code) {
-          'TOO_MANY_REQUESTS' => 'Слишком много заявок за сегодня. Попробуйте завтра',
-          'BLOCKED' => 'Заявку отправить нельзя',
+          'TOO_MANY_REQUESTS' => 'Слишком много подписок за сегодня. Попробуйте завтра',
           _ => userMessageFor(e, fallback: fail),
         };
         _snack(text, error: true);
@@ -136,24 +137,20 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
     }
   }
 
-  FriendsNotifier get _friends => ref.read(friendsProvider.notifier);
+  FollowsNotifier get _follows => ref.read(followsProvider.notifier);
 
-  Future<void> _send(PublicProfile p) => _run(() async {
-        final status = await _friends.send(p.id);
-        if (mounted) {
-          _snack(status == 'accepted' ? 'Вы теперь друзья' : 'Заявка отправлена');
-        }
-      }, 'Не удалось отправить заявку');
+  Future<void> _follow(PublicProfile p) =>
+      _run(() => _follows.follow(p.id), 'Не удалось подписаться');
 
-  Future<void> _withdraw(PublicProfile p) async {
-    if (await _confirm('Отозвать заявку?', 'Отозвать')) {
-      await _run(() => _friends.remove(p.id), 'Не удалось отозвать заявку');
+  Future<void> _unfollow(PublicProfile p) async {
+    if (await _confirm('Отписаться от ${p.name}?', 'Отписаться')) {
+      await _run(() => _follows.unfollow(p.id), 'Не удалось отписаться');
     }
   }
 
-  Future<void> _unfriend(PublicProfile p) async {
-    if (await _confirm('Удалить ${p.name} из друзей?', 'Удалить')) {
-      await _run(() => _friends.remove(p.id), 'Не удалось удалить из друзей');
+  Future<void> _removeFollower(PublicProfile p) async {
+    if (await _confirm('Убрать ${p.name} из подписчиков?', 'Убрать')) {
+      await _run(() => _follows.removeFollower(p.id), 'Не удалось убрать');
     }
   }
 
@@ -181,12 +178,12 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
   }
 
   void _afterBlock() {
-    // Блокировка рвёт дружбу на сервере — обновляем списки и уходим.
-    ref.read(friendsProvider.notifier).changed();
+    // Блокировка снимает подписки в обе стороны — обновляем числа и уходим.
+    ref.read(followsProvider.notifier).changed();
     if (mounted) Navigator.of(context).maybePop();
   }
 
-  /// Меню «⋮»: дружба, жалоба, блокировка.
+  /// Меню «⋮»: подписка, жалоба, блокировка.
   Future<void> _openMenu(PublicProfile p) async {
     final choice = await showModalBottomSheet<String>(
       context: context,
@@ -201,17 +198,17 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (p.friendshipStatus == 'friends')
+                if (p.iFollow)
                   _MenuTile(
                     icon: Icons.person_remove_outlined,
-                    label: 'Удалить из друзей',
-                    onTap: () => Navigator.of(ctx).pop('unfriend'),
+                    label: 'Отписаться',
+                    onTap: () => Navigator.of(ctx).pop('unfollow'),
                   ),
-                if (p.friendshipStatus == 'outgoing')
+                if (p.followsMe)
                   _MenuTile(
-                    icon: Icons.undo,
-                    label: 'Отозвать заявку',
-                    onTap: () => Navigator.of(ctx).pop('withdraw'),
+                    icon: Icons.person_off_outlined,
+                    label: 'Убрать из подписчиков',
+                    onTap: () => Navigator.of(ctx).pop('remove'),
                   ),
                 _MenuTile(
                   icon: Icons.flag_outlined,
@@ -233,10 +230,10 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
     );
     if (!mounted || choice == null) return;
     switch (choice) {
-      case 'unfriend':
-        await _unfriend(p);
-      case 'withdraw':
-        await _withdraw(p);
+      case 'unfollow':
+        await _unfollow(p);
+      case 'remove':
+        await _removeFollower(p);
       case 'report':
         await _report(p);
       case 'block':
@@ -244,21 +241,10 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
     }
   }
 
-  void _scrollToQuotes() {
-    final ctx = _quotesKey.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(
-        ctx,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    // Дружба поменялась где угодно (здесь, в списке, событие сервера) —
-    // перечитываем профиль: статус, число друзей, ряд аватаров.
+    // Подписки поменялись где угодно (здесь, в списке, событие сервера) —
+    // перечитываем профиль: кнопку, числа, ряд аватаров.
     ref.listen<int>(socialRevisionProvider, (_, __) {
       if (mounted && !_busy) _load();
     });
@@ -327,8 +313,9 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
         children: [
           ProfileHeaderBlock(
             profile: p,
-            onFriendsTap: p.isMe ? () => context.push(Routes.friends) : null,
-            onQuotesTap: p.quotes.isEmpty ? null : _scrollToQuotes,
+            onFollowersTap: () => context.push(Routes.userFollows(p.id)),
+            onFollowingTap: () =>
+                context.push(Routes.userFollows(p.id, following: true)),
           ),
           const SizedBox(height: 16),
           _actionButton(p),
@@ -386,65 +373,13 @@ class _UserProfileScreenState extends ConsumerState<UserProfileScreen> {
         },
       );
     }
-    if (p.friendshipStatus == 'incoming' && p.requestId != null) {
-      final accept = SocialButton(
-        label: 'Принять заявку',
-        filled: true,
-        onTap: _busy
-            ? null
-            : () => _run(() => _friends.accept(p.requestId!), 'Не удалось принять заявку'),
-      );
-      final decline = SocialButton(
-        label: 'Отклонить',
-        filled: false,
-        onTap: _busy
-            ? null
-            : () => _run(() => _friends.decline(p.requestId!), 'Не удалось отклонить заявку'),
-      );
-      if (AppTextScale.isLarge(context)) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [accept, const SizedBox(height: 10), decline],
-        );
-      }
-      return Row(
-        children: [
-          Expanded(child: accept),
-          const SizedBox(width: 10),
-          Expanded(child: decline),
-        ],
-      );
-    }
-    switch (p.friendshipStatus) {
-      case 'friends':
-        // Только статус; удалить — в меню «⋮», чтобы не нажать случайно.
-        return Align(
-          alignment: Alignment.centerLeft,
-          child: SocialButton(
-            label: 'Вы друзья',
-            filled: false,
-            icon: const Icon(Icons.check, size: 18, color: AppColors.success),
-            onTap: _busy ? null : () => _openMenu(p),
-          ),
-        );
-      case 'outgoing':
-        return Align(
-          alignment: Alignment.centerLeft,
-          child: SocialButton(
-            label: 'Заявка отправлена',
-            filled: false,
-            icon: const Icon(Icons.schedule, size: 18, color: AppColors.textSecondary),
-            onTap: _busy ? null : () => _withdraw(p),
-          ),
-        );
-      default:
-        return SocialButton(
-          label: 'Добавить в друзья',
-          filled: true,
-          icon: const Icon(Icons.person_add_alt_1, size: 18, color: Colors.white),
-          onTap: _busy ? null : () => _send(p),
-        );
-    }
+    // Как в Instagram: «Подписаться» (или «Подписаться в ответ», если она
+    // подписана на меня); «Вы подписаны» — нажатие спрашивает, отписаться ли.
+    return FollowButton(
+      iFollow: p.iFollow,
+      followsMe: p.followsMe,
+      onTap: _busy ? null : () => p.iFollow ? _unfollow(p) : _follow(p),
+    );
   }
 }
 
@@ -471,19 +406,20 @@ class _MenuTile extends StatelessWidget {
   }
 }
 
-/// Шапка профиля: аватар, счётчики, имя, «Автор клуба», строка «Город ·
-/// В клубе с …», «о себе», до трёх друзей.
+/// Шапка профиля: аватар, счётчики «подписчики · подписки · прочитала»,
+/// имя, «Автор клуба», строка «Город · В клубе с …», серия, «о себе», до
+/// трёх подписчиков (19.12.2026, было: друзья).
 class ProfileHeaderBlock extends StatelessWidget {
   const ProfileHeaderBlock({
     super.key,
     required this.profile,
-    this.onFriendsTap,
-    this.onQuotesTap,
+    this.onFollowersTap,
+    this.onFollowingTap,
   });
 
   final PublicProfile profile;
-  final VoidCallback? onFriendsTap;
-  final VoidCallback? onQuotesTap;
+  final VoidCallback? onFollowersTap;
+  final VoidCallback? onFollowingTap;
 
   @override
   Widget build(BuildContext context) {
@@ -499,26 +435,26 @@ class ProfileHeaderBlock extends StatelessWidget {
             Expanded(
               child: Row(
                 children: [
+                  // 19.12.2026: как в Instagram — подписчики и подписки;
+                  // серия — строкой под именем (четыре числа не влезают).
                   Expanded(
                     child: _Counter(
-                      value: p.friendsCount,
-                      label: _plural(p.friendsCount, 'друг', 'друга', 'друзей'),
-                      onTap: onFriendsTap,
+                      value: p.followersCount,
+                      label: _plural(p.followersCount, 'подписчик', 'подписчика', 'подписчиков'),
+                      onTap: onFollowersTap,
+                    ),
+                  ),
+                  Expanded(
+                    child: _Counter(
+                      value: p.followingCount,
+                      label: _plural(p.followingCount, 'подписка', 'подписки', 'подписок'),
+                      onTap: onFollowingTap,
                     ),
                   ),
                   Expanded(
                     child: _Counter(
                       value: p.readCount,
                       label: 'прочитала',
-                    ),
-                  ),
-                  // F6: счётчики «Друзья · Прочитала · серия» (I6, 13.12.2026);
-                  // цитаты — своим разделом ниже.
-                  Expanded(
-                    child: _Counter(
-                      value: p.streakCurrent,
-                      label: _plural(p.streakCurrent, 'день серии', 'дня серии', 'дней серии'),
-                      onTap: p.isMe ? () => context.push(Routes.streak) : null,
                     ),
                   ),
                 ],
@@ -559,16 +495,25 @@ class ProfileHeaderBlock extends StatelessWidget {
             style: AppTypography.caption.copyWith(color: AppColors.textMetadata),
           ),
         ],
+        // Серия (I6, 13.12.2026): с 19.12.2026 — строкой, не счётчиком.
+        if (p.streakCurrent > 0 || p.isMe) ...[
+          const SizedBox(height: 6),
+          _StreakLine(
+            days: p.streakCurrent,
+            label: _plural(p.streakCurrent, 'день серии', 'дня серии', 'дней серии'),
+            onTap: p.isMe ? () => context.push(Routes.streak) : null,
+          ),
+        ],
         if (p.bio.isNotEmpty) ...[
           const SizedBox(height: 10),
           Text(p.bio, style: AppTypography.bodyLarge.copyWith(height: 1.45)),
         ],
-        if (p.friendsPreview.isNotEmpty) ...[
+        if (p.followersPreview.isNotEmpty) ...[
           const SizedBox(height: 12),
-          _FriendsPreview(
-            people: p.friendsPreview,
-            total: p.friendsCount,
-            onTap: onFriendsTap,
+          _FollowersPreview(
+            people: p.followersPreview,
+            total: p.followersCount,
+            onTap: onFollowersTap,
           ),
         ],
       ],
@@ -584,9 +529,52 @@ class ProfileHeaderBlock extends StatelessWidget {
   }
 }
 
-/// «Друзья: Анна, Ольга и ещё 3» с аватарами внахлёст (как в Instagram).
-class _FriendsPreview extends StatelessWidget {
-  const _FriendsPreview({
+/// Серия дней чтения строкой: огонёк и «12 дней серии». Своя — ведёт на
+/// экран серии.
+class _StreakLine extends StatelessWidget {
+  const _StreakLine({required this.days, required this.label, this.onTap});
+
+  final int days;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final row = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(
+          Icons.local_fire_department,
+          size: 18,
+          color: AppColors.terracotta,
+        ),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(
+            '$days $label',
+            style: AppTypography.caption.copyWith(
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    );
+    if (onTap == null) return row;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: row,
+      ),
+    );
+  }
+}
+
+/// «Подписчики: Анна, Ольга и ещё 3» с аватарами внахлёст (как в Instagram).
+class _FollowersPreview extends StatelessWidget {
+  const _FollowersPreview({
     required this.people,
     required this.total,
     this.onTap,
@@ -627,7 +615,7 @@ class _FriendsPreview extends StatelessWidget {
             TextSpan(
               style: AppTypography.caption.copyWith(color: AppColors.textSecondary),
               children: [
-                const TextSpan(text: 'Друзья: '),
+                const TextSpan(text: 'Подписчики: '),
                 TextSpan(
                   text: names.join(', '),
                   style: const TextStyle(
