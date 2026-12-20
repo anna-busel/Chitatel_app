@@ -7,6 +7,7 @@ import '../../../core/network/network_error.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
+import '../../../shared/widgets/error_view.dart';
 import '../../../shared/widgets/fit_or_scroll.dart';
 import '../../club/services/club_api_service.dart';
 import '../../profile/providers/profile_provider.dart';
@@ -268,25 +269,15 @@ class _FollowListState extends ConsumerState<_FollowList>
       );
     }
     if (_failed) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('Не удалось загрузить список', style: AppTypography.bodyMedium),
-            const SizedBox(height: 8),
-            TextButton(
-              onPressed: () {
-                setState(() => _loading = true);
-                _load();
-              },
-              child: Text(
-                'Повторить',
-                style: AppTypography.bodyMedium.copyWith(
-                  color: AppColors.terracotta,
-                ),
-              ),
-            ),
-          ],
+      // Как ошибки загрузки на других экранах (книга, отзывы, каталог).
+      return FitOrScroll(
+        child: ErrorView(
+          title: 'Не удалось загрузить список',
+          message: 'Проверьте соединение и попробуйте снова',
+          onRetry: () {
+            setState(() => _loading = true);
+            _load();
+          },
         ),
       );
     }
@@ -572,7 +563,7 @@ class SocialAvatar extends StatelessWidget {
     final url = avatarUrl;
     final has = url != null && url.isNotEmpty;
     final initial = Container(
-      color: const Color(0xFFF3E3E4),
+      color: AppColors.terracotta.withOpacity(0.1),
       alignment: Alignment.center,
       child: Text(
         name.isNotEmpty ? name.characters.first.toUpperCase() : '?',
