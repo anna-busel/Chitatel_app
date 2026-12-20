@@ -230,7 +230,7 @@ class _ChatSearchScreenState extends ConsumerState<ChatSearchScreen> {
                             side: BorderSide(
                               color: _filter == f
                                   ? AppColors.terracotta
-                                  : AppColors.beigeDeep,
+                                  : AppColors.border,
                             ),
                             labelStyle: AppTypography.caption.copyWith(
                               color: _filter == f
@@ -379,8 +379,10 @@ class _ResultTile extends StatelessWidget {
       if (i > start) spans.add(TextSpan(text: text.substring(start, i)));
       spans.add(TextSpan(
         text: text.substring(i, i + q.length),
-        style: const TextStyle(
-          backgroundColor: Color(0xFFF3D9A6),
+        // Подсветка совпадения — винным оттенком, как выделения в чате.
+        style: TextStyle(
+          backgroundColor: AppColors.terracotta.withOpacity(0.15),
+          color: AppColors.terracotta,
           fontWeight: FontWeight.w600,
         ),
       ));

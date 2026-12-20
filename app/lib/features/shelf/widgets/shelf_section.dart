@@ -213,13 +213,16 @@ Future<void> showMyShelfItemSheet(
                 style: FilledButton.styleFrom(
                   backgroundColor: AppColors.error.withOpacity(0.1),
                   foregroundColor: AppColors.error,
-                  minimumSize: const Size.fromHeight(48),
+                  minimumSize: const Size.fromHeight(46),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusButton),
                   ),
                 ),
                 onPressed: () => Navigator.of(ctx).pop('remove'),
-                child: const Text('Убрать с полки'),
+                child: Text(
+                  'Убрать с полки',
+                  style: AppTypography.button.copyWith(color: AppColors.error),
+                ),
               ),
               TextButton(
                 onPressed: () => Navigator.of(ctx).pop(),
