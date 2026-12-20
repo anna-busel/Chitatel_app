@@ -9,6 +9,7 @@ import '../../../core/network/network_error.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../shared/models/book_model.dart';
+import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/book_cover_image.dart';
 import '../../../shared/widgets/community_rules_sheet.dart';
 import '../../../shared/widgets/fit_or_scroll.dart';
@@ -394,25 +395,10 @@ class _AddShelfBookScreenState extends ConsumerState<AddShelfBookScreen> {
         style: AppTypography.caption.copyWith(color: AppColors.textMetadata),
       ),
       const SizedBox(height: 20),
-      SizedBox(
-        height: 52,
-        child: FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: AppColors.terracotta,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          ),
-          onPressed: _saving ? null : _saveOwn,
-          child: _saving
-              ? const SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
-                )
-              : Text(
-                  'Добавить на полку',
-                  style: AppTypography.button.copyWith(color: Colors.white),
-                ),
-        ),
+      AppButton(
+        text: 'Добавить на полку',
+        isLoading: _saving,
+        onPressed: _saving ? null : _saveOwn,
       ),
     ];
   }

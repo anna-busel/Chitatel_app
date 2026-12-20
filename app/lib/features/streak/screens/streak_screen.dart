@@ -7,6 +7,8 @@ import '../../../core/network/network_error.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/plural.dart';
+import '../../../shared/widgets/app_button.dart';
+import '../../../shared/widgets/error_view.dart';
 import '../../../shared/widgets/fit_or_scroll.dart';
 import '../../feed/feed_actions.dart';
 import '../providers/streak_provider.dart';
@@ -201,7 +203,7 @@ class _StreakHero extends StatelessWidget {
                         Icons.ac_unit,
                         size: 18,
                         color: i < info.freezes
-                            ? const Color(0xFF3B82C4)
+                            ? AppColors.freeze
                             : AppColors.coldGray,
                       ),
                     ),
@@ -334,31 +336,16 @@ class _TodayCard extends StatelessWidget {
               ),
             )
           else ...[
-            FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.terracotta,
-                minimumSize: const Size.fromHeight(48),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusButton),
-                ),
-              ),
+            AppButton(
+              text: photo == null ? 'Сфотографировать книгу' : 'Добавить ещё фото',
               onPressed: onPhoto,
-              icon: const Icon(Icons.photo_camera_outlined),
-              label: Text(photo == null ? 'Сфотографировать книгу' : 'Добавить ещё фото'),
             ),
             if (!counted) ...[
               const SizedBox(height: 10),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.terracotta,
-                  side: const BorderSide(color: AppColors.terracotta),
-                  minimumSize: const Size.fromHeight(48),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppSpacing.radiusButton),
-                  ),
-                ),
+              AppButton(
+                text: 'Сегодня читала',
+                variant: AppButtonVariant.outline,
                 onPressed: onRead,
-                child: const Text('Сегодня читала'),
               ),
             ],
           ],
@@ -410,8 +397,8 @@ class _DayDot extends StatelessWidget {
       bg = AppColors.terracotta;
       fg = Colors.white;
     } else if (day.freezeUsed) {
-      bg = const Color(0xFFDCEBF7);
-      fg = const Color(0xFF3B82C4);
+      bg = AppColors.freezeLight;
+      fg = AppColors.freeze;
     } else {
       bg = AppColors.surfaceMedium;
       fg = AppColors.textSecondary;
@@ -474,7 +461,7 @@ class _Legend extends StatelessWidget {
       runSpacing: 6,
       children: [
         _item(AppColors.terracotta, 'отмечено'),
-        _item(const Color(0xFFDCEBF7), 'заморозка'),
+        _item(AppColors.freezeLight, 'заморозка'),
         _item(AppColors.surfaceMedium, 'пропуск'),
       ],
     );
@@ -488,27 +475,12 @@ class _LoadError extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Как ошибки загрузки на других экранах (книга, отзывы, каталог).
     return FitOrScroll(
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.screenPadding),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              'Не удалось загрузить серию',
-              style: AppTypography.bodyLarge,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 12),
-            TextButton(
-              onPressed: onRetry,
-              child: Text(
-                'Повторить',
-                style: AppTypography.bodyMedium.copyWith(color: AppColors.terracotta),
-              ),
-            ),
-          ],
-        ),
+      child: ErrorView(
+        title: 'Не удалось загрузить серию',
+        message: 'Проверьте соединение и попробуйте снова',
+        onRetry: onRetry,
       ),
     );
   }
@@ -566,23 +538,27 @@ class _ReadSheetState extends State<_ReadSheet> {
                   decoration: InputDecoration(
                     hintText: 'Например, 20',
                     hintStyle: AppTypography.inputPlaceholder,
+                    filled: true,
+                    fillColor: AppColors.cardBackground,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(AppSpacing.radiusInput),
+                      borderSide: const BorderSide(color: AppColors.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusInput),
+                      borderSide: const BorderSide(color: AppColors.border),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusInput),
+                      borderSide: const BorderSide(color: AppColors.terracotta),
                     ),
                   ),
                   onSubmitted: (_) => _submit(),
                 ),
                 const SizedBox(height: 14),
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.terracotta,
-                    minimumSize: const Size.fromHeight(48),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppSpacing.radiusButton),
-                    ),
-                  ),
+                AppButton(
+                  text: 'Отметить день',
                   onPressed: _submit,
-                  child: const Text('Отметить день'),
                 ),
                 TextButton(
                   onPressed: () => Navigator.of(context).pop(),
@@ -639,7 +615,7 @@ Future<void> showStreakCongrats(
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Icon(Icons.ac_unit, size: 18, color: Color(0xFF3B82C4)),
+                  const Icon(Icons.ac_unit, size: 18, color: AppColors.freeze),
                   const SizedBox(width: 6),
                   Flexible(
                     child: Text(
