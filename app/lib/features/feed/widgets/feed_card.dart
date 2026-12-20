@@ -43,36 +43,62 @@ class FeedLikeButton extends StatelessWidget {
   /// Белая — поверх фото в историях.
   final bool light;
 
+  /// Вид как у реакции в чате клуба (`_ReactionsRow` в chat_message_bubble):
+  /// «таблетка» с ❤️ и числом, свой лайк — винная рамка и винное число.
   @override
   Widget build(BuildContext context) {
-    final color = post.likedByMe
-        ? AppColors.terracotta
-        : (light ? Colors.white : AppColors.textSecondary);
+    final mine = post.likedByMe;
+    final Color bg;
+    final Color borderColor;
+    final Color countColor;
+    if (light) {
+      // Поверх фото в историях: тёмная подложка, чтобы было видно.
+      bg = mine
+          ? AppColors.terracotta.withOpacity(0.85)
+          : Colors.black.withOpacity(0.35);
+      borderColor = mine ? AppColors.terracotta : Colors.white.withOpacity(0.5);
+      countColor = Colors.white;
+    } else {
+      bg = mine
+          ? AppColors.terracotta.withOpacity(0.12)
+          : AppColors.surfaceLight;
+      borderColor = mine ? AppColors.terracotta : AppColors.border;
+      countColor = mine ? AppColors.terracotta : AppColors.textSecondary;
+    }
     return Semantics(
       button: true,
-      label: post.likedByMe
+      label: mine
           ? 'Убрать лайк, сейчас ${post.likeCount}'
           : 'Поставить лайк, сейчас ${post.likeCount}',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(post.likedByMe ? Icons.favorite : Icons.favorite_border,
-                  color: color, size: 24),
-              if (post.likeCount > 0) ...[
-                const SizedBox(width: 4),
-                Text(
-                  '${post.likeCount}',
-                  style: AppTypography.bodyMedium.copyWith(
-                    color: light ? Colors.white : AppColors.textPrimary,
+          // Запас вокруг «таблетки», чтобы попасть пальцем.
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: borderColor, width: mine ? 1.4 : 1),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('❤️', style: TextStyle(fontSize: 16)),
+                if (post.likeCount > 0) ...[
+                  const SizedBox(width: 5),
+                  Text(
+                    '${post.likeCount}',
+                    style: AppTypography.small.copyWith(
+                      color: countColor,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
