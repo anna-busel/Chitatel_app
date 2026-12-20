@@ -45,6 +45,9 @@ class AppColors {
   static const Color error = Color(0xFFDC3545);
   static const Color purple = Color(0xFF7B61FF);
   static const Color gold = Color(0xFFFFB800);
+  // Заморозка серии (I4): ледяной голубой — только для неё.
+  static const Color freeze = Color(0xFF3B82C4);
+  static const Color freezeLight = Color(0xFFDCEBF7);
 
   // Бейдж «Бесплатно» — тёмно-зелёный (был AppColors.success #2D7F5E).
   static const Color freeBadge = Color(0xFF355542);

@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
+import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/fit_or_scroll.dart';
 import '../providers/chat_jump_provider.dart';
 import '../providers/club_provider.dart';
@@ -87,16 +88,9 @@ class _MessageLinkScreenState extends ConsumerState<MessageLinkScreen> {
                       ),
                     ),
                     const Spacer(),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppColors.terracotta,
-                          minimumSize: const Size.fromHeight(48),
-                        ),
-                        onPressed: () => context.go(Routes.club),
-                        child: const Text('В клуб'),
-                      ),
+                    AppButton(
+                      text: 'В клуб',
+                      onPressed: () => context.go(Routes.club),
                     ),
                   ],
                 ),

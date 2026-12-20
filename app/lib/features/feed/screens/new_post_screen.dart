@@ -7,6 +7,7 @@ import '../../../core/constants/app_spacing.dart';
 import '../../../core/network/network_error.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
+import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/community_rules_sheet.dart';
 import '../../club/services/club_api_service.dart';
 import '../../shelf/providers/shelf_provider.dart';
@@ -140,6 +141,32 @@ class _NewPostScreenState extends ConsumerState<NewPostScreen> {
     return list.take(30).toList();
   }
 
+  /// Выбор книги — как фильтры в каталоге и статусы полки: винный выбранный,
+  /// белый с рамкой невыбранный, без галочки.
+  Widget _bookChip({
+    required Widget label,
+    required bool selected,
+    required VoidCallback onSelected,
+  }) {
+    return ChoiceChip(
+      label: label,
+      selected: selected,
+      onSelected: (_) => onSelected(),
+      showCheckmark: false,
+      selectedColor: AppColors.terracotta,
+      backgroundColor: AppColors.cardBackground,
+      side: BorderSide(
+        color: selected ? AppColors.terracotta : AppColors.border,
+      ),
+      labelStyle: AppTypography.bodyMedium.copyWith(
+        color: selected ? Colors.white : AppColors.textPrimary,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppSpacing.radiusChip),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final shelf = ref.watch(shelfProvider);
@@ -184,15 +211,23 @@ class _NewPostScreenState extends ConsumerState<NewPostScreen> {
                     minLines: 2,
                     maxLines: 6,
                     textCapitalization: TextCapitalization.sentences,
-                    style: AppTypography.body,
+                    style: AppTypography.inputText,
                     decoration: InputDecoration(
                       hintText: 'Подпись (необязательно)',
-                      hintStyle: AppTypography.body.copyWith(color: AppColors.textPlaceholder),
+                      hintStyle: AppTypography.inputPlaceholder,
                       filled: true,
                       fillColor: AppColors.cardBackground,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
                         borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: AppColors.terracotta),
                       ),
                     ),
                   ),
@@ -204,21 +239,19 @@ class _NewPostScreenState extends ConsumerState<NewPostScreen> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        ChoiceChip(
+                        _bookChip(
                           label: const Text('Без книги'),
                           selected: _book == null,
-                          onSelected: (_) => setState(() => _book = null),
-                          selectedColor: AppColors.terracotta.withOpacity(0.12),
+                          onSelected: () => setState(() => _book = null),
                         ),
                         for (final b in books)
-                          ChoiceChip(
+                          _bookChip(
                             label: ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 220),
                               child: Text(b.title, overflow: TextOverflow.ellipsis),
                             ),
                             selected: _book?.id == b.id,
-                            onSelected: (_) => setState(() => _book = b),
-                            selectedColor: AppColors.terracotta.withOpacity(0.12),
+                            onSelected: () => setState(() => _book = b),
                           ),
                       ],
                     ),
@@ -245,25 +278,10 @@ class _NewPostScreenState extends ConsumerState<NewPostScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 AppSpacing.screenPadding, 8, AppSpacing.screenPadding, 12),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.terracotta,
-                    minimumSize: const Size.fromHeight(50),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppSpacing.radiusButton),
-                    ),
-                  ),
-                  onPressed: _busy ? null : _publish,
-                  child: _busy
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
-                        )
-                      : const Text('Опубликовать'),
-                ),
+              child: AppButton(
+                text: 'Опубликовать',
+                isLoading: _busy,
+                onPressed: _busy ? null : _publish,
               ),
             ),
           ],

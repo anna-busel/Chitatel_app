@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
+import '../../../shared/widgets/app_button.dart';
 import '../../club/services/block_service.dart';
 import '../feed_actions.dart';
 import '../providers/feed_provider.dart';
@@ -157,13 +158,9 @@ class HomeFeedGuestCard extends StatelessWidget {
             style: AppTypography.body.copyWith(color: AppColors.textSecondary),
           ),
           const SizedBox(height: 12),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.terracotta,
-              minimumSize: const Size.fromHeight(46),
-            ),
+          AppButton(
+            text: 'Войти или зарегистрироваться',
             onPressed: () => context.push(Routes.login),
-            child: const Text('Войти или зарегистрироваться'),
           ),
         ],
       ),
