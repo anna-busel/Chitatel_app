@@ -9,6 +9,7 @@ import '../../../core/network/network_error.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../shared/models/book_model.dart';
+import '../../../shared/utils/photo_crop.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/book_cover_image.dart';
 import '../../../shared/widgets/community_rules_sheet.dart';
@@ -163,7 +164,18 @@ class _AddShelfBookScreenState extends ConsumerState<AddShelfBookScreen> {
         imageQuality: 85,
       );
       if (picked == null || !mounted) return;
-      setState(() => _photoPath = picked.path);
+      // Выбор зоны (23.12.2026): рамка обложки 2:3, как на полке — ничего
+      // не срежется при показе.
+      String? cropped;
+      try {
+        cropped = await cropShelfCover(picked.path);
+      } catch (_) {
+        if (!mounted) return;
+        _snack('Не удалось обрезать фото', error: true);
+        return;
+      }
+      if (cropped == null || !mounted) return;
+      setState(() => _photoPath = cropped);
     } catch (_) {
       if (!mounted) return;
       _snack('Не удалось открыть фото', error: true);
@@ -320,7 +332,7 @@ class _AddShelfBookScreenState extends ConsumerState<AddShelfBookScreen> {
           borderRadius: BorderRadius.circular(12),
           child: Container(
             width: 140,
-            height: 200,
+            height: 210, // 2:3, как обложка на полке
             decoration: BoxDecoration(
               color: AppColors.cardBackground,
               borderRadius: BorderRadius.circular(12),
