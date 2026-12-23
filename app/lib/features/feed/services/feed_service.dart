@@ -100,8 +100,9 @@ class FeedPost {
     final w = width;
     final h = height;
     if (w == null || h == null || w <= 0 || h <= 0) return 4 / 5;
-    // Слишком вытянутые не растягивают ленту: от 9:16 до 16:9.
-    return (w / h).clamp(9 / 16, 16 / 9);
+    // Как в Instagram: вертикальное не выше 4:5 (скриншот телефона не
+    // занимает весь экран, середина видна), горизонтальное не шире 1.91:1.
+    return (w / h).clamp(4 / 5, 1.91);
   }
 
   FeedPost copyWith({int? likeCount, bool? likedByMe}) => FeedPost(
