@@ -106,16 +106,18 @@ class FeedNotifier extends StateNotifier<FeedState> {
     );
   }
 
-  /// Лайк: сразу на экране, потом сервер; ошибка — откат.
-  Future<FeedPost> toggleLike(FeedPost post) async {
-    final optimistic = post.copyWith(
-      likedByMe: !post.likedByMe,
-      likeCount: (post.likeCount + (post.likedByMe ? -1 : 1)).clamp(0, 1 << 30),
-    );
-    _replace(optimistic);
+  /// Реакция смайлом: сразу на экране, потом сервер; ошибка — откат.
+  Future<FeedPost> react(FeedPost post, String emoji) async {
+    _replace(post.withReaction(emoji));
     try {
-      final r = await _service.toggleLike(post.id);
-      final fresh = post.copyWith(likedByMe: r.liked, likeCount: r.likeCount);
+      final r = await _service.react(post.id, emoji);
+      final fresh = post.copyWith(
+        likedByMe: r.liked,
+        likeCount: r.likeCount,
+        myReaction: r.myReaction,
+        clearMyReaction: r.myReaction == null,
+        reactions: r.reactions,
+      );
       if (mounted) _replace(fresh);
       return fresh;
     } catch (_) {
