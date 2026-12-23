@@ -17,7 +17,7 @@ const feedService = require('../services/feed.service');
  *   GET    /api/feed/stories       — истории: фото за 24 ч, по людям
  *   POST   /api/feed               — фото (multipart: photo, preview?, caption?,
  *                                    bookId? | shelfItemId?, width?, height?)
- *   POST   /api/feed/:id/like      — поставить / снять лайк
+ *   POST   /api/feed/:id/like      — реакция {emoji}: поставить / сменить / снять
  *   DELETE /api/feed/:id           — удалить свой пост
  *
  * Жалоба — POST /api/reports {targetType: 'feed_post'}; скрыть пост Анне —
@@ -112,7 +112,10 @@ router.post('/', uploadPhotos, validate(publishSchema), async (req, res, next) =
 
 router.post('/:id/like', async (req, res, next) => {
   try {
-    const result = await feedService.toggleLike(req.user.userId, req.params.id);
+    // Тело {emoji} — смайл из набора чата (23.12.2026); без тела — ❤️.
+    const raw = req.body && req.body.emoji;
+    const emoji = typeof raw === 'string' && raw ? raw : '❤️';
+    const result = await feedService.toggleLike(req.user.userId, req.params.id, emoji);
     return success(res, result);
   } catch (err) {
     return next(err);

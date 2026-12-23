@@ -1,14 +1,16 @@
 const mongoose = require('mongoose');
 
 /**
- * Лайк поста ленты (UPDATES-PLAN H8, решение Анны 26.10: «❤️ N», как
- * реакции в Telegram, комментариев нет). Одна участница — один лайк на пост;
- * счётчик хранится в FeedPost.likeCount.
+ * Реакция на пост ленты (UPDATES-PLAN H8; 23.12.2026 — смайлы, как в чате
+ * клуба, вместо одного ❤️). Одна участница — одна реакция на пост, другая
+ * заменяет прежнюю; общий счётчик реакций — FeedPost.likeCount. Записи без
+ * emoji (до 23.12) считаются ❤️.
  */
 const feedLikeSchema = new mongoose.Schema(
   {
     postId: { type: mongoose.Schema.Types.ObjectId, ref: 'FeedPost', required: true },
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    emoji: { type: String, default: '❤️' },
   },
   { timestamps: true }
 );

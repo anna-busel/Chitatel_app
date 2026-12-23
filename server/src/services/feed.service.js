@@ -5,6 +5,7 @@ const logger = require('../config/logger');
 const { AppError } = require('../middleware/error');
 const FeedPost = require('../models/FeedPost');
 const FeedLike = require('../models/FeedLike');
+const { ALLOWED_REACTIONS } = require('../models/ChatMessage');
 const User = require('../models/User');
 const Book = require('../models/Book');
 const ShelfItem = require('../models/ShelfItem');
@@ -117,6 +118,32 @@ function bookOf(post, { bookMap, shelfMap }) {
   return null;
 }
 
+const emojiOf = (like) => (like && ALLOWED_REACTIONS.includes(like.emoji) ? like.emoji : '❤️');
+
+/**
+ * Реакции постов (23.12.2026): postId → {list: [{emoji, count}] в порядке
+ * набора чата, mine: моя реакция или null}. Одна выборка на страницу.
+ */
+async function reactionsFor(postIds, meId) {
+  const map = new Map();
+  if (postIds.length === 0) {return map;}
+  const likes = await FeedLike.find({ postId: { $in: postIds } }).select('postId userId emoji').lean();
+  for (const l of likes) {
+    const key = String(l.postId);
+    if (!map.has(key)) {map.set(key, { counts: new Map(), mine: null });}
+    const e = map.get(key);
+    const emoji = emojiOf(l);
+    e.counts.set(emoji, (e.counts.get(emoji) || 0) + 1);
+    if (String(l.userId) === String(meId)) {e.mine = emoji;}
+  }
+  for (const e of map.values()) {
+    e.list = ALLOWED_REACTIONS
+      .filter((emoji) => e.counts.has(emoji))
+      .map((emoji) => ({ emoji, count: e.counts.get(emoji) }));
+  }
+  return map;
+}
+
 /**
  * Посты → ответ API. Авторы, лайки и книги догружаются одним запросом на
  * страницу.
@@ -125,13 +152,12 @@ async function serializePosts(posts, meId) {
   if (posts.length === 0) {return [];}
   const authorIds = [...new Set(posts.map((p) => String(p.userId)))];
   const postIds = posts.map((p) => p._id);
-  const [authors, likes, books] = await Promise.all([
+  const [authors, reactionMap, books] = await Promise.all([
     User.find({ _id: { $in: authorIds } }).select('name avatarUrl role').lean(),
-    FeedLike.find({ userId: meId, postId: { $in: postIds } }).select('postId').lean(),
+    reactionsFor(postIds, meId),
     booksFor(posts),
   ]);
   const authorMap = new Map(authors.map((u) => [String(u._id), u]));
-  const liked = new Set(likes.map((l) => String(l.postId)));
   return posts.map((p) => {
     const a = authorMap.get(String(p.userId)) || {};
     const photoUrl = urlOf(p.photoStoragePath);
@@ -151,7 +177,9 @@ async function serializePosts(posts, meId) {
       caption: p.caption || '',
       book: bookOf(p, books),
       likeCount: Math.max(0, p.likeCount || 0),
-      likedByMe: liked.has(String(p._id)),
+      likedByMe: !!(reactionMap.get(String(p._id)) || {}).mine,
+      myReaction: (reactionMap.get(String(p._id)) || {}).mine || null,
+      reactions: (reactionMap.get(String(p._id)) || {}).list || [],
       isMine: String(p.userId) === String(meId),
       createdAt: p.createdAt,
     };
@@ -416,29 +444,48 @@ async function findVisiblePost(meId, postId) {
   return post;
 }
 
-/** H8: поставить или снять лайк. Возвращает {liked, likeCount}. */
-async function toggleLike(meId, postId) {
+/**
+ * H8 (23.12.2026 — смайлы, как в чате): поставить, сменить или снять реакцию.
+ * Тот же смайл ещё раз — снять; другой — заменить (одна реакция на пост).
+ * Без emoji — ❤️ (двойное нажатие). Возвращает {liked, likeCount, myReaction,
+ * reactions}.
+ */
+async function toggleLike(meId, postId, emoji = '❤️') {
+  if (!ALLOWED_REACTIONS.includes(emoji)) {
+    throw new AppError('VALIDATION_ERROR', 'Такой реакции нет', 400);
+  }
   const post = await findVisiblePost(meId, postId);
-  const removed = await FeedLike.deleteOne({ postId: post._id, userId: meId });
-  let liked;
-  if (removed.deletedCount > 0) {
-    await FeedPost.updateOne({ _id: post._id, likeCount: { $gt: 0 } }, { $inc: { likeCount: -1 } });
-    liked = false;
+  const existing = await FeedLike.findOne({ postId: post._id, userId: meId }).select('emoji').lean();
+  if (existing && emojiOf(existing) === emoji) {
+    const removed = await FeedLike.deleteOne({ postId: post._id, userId: meId });
+    if (removed.deletedCount > 0) {
+      await FeedPost.updateOne({ _id: post._id, likeCount: { $gt: 0 } }, { $inc: { likeCount: -1 } });
+    }
+  } else if (existing) {
+    await FeedLike.updateOne({ postId: post._id, userId: meId }, { $set: { emoji } });
   } else {
     try {
-      await FeedLike.create({ postId: post._id, userId: meId });
+      await FeedLike.create({ postId: post._id, userId: meId, emoji });
       await FeedPost.updateOne({ _id: post._id }, { $inc: { likeCount: 1 } });
     } catch (err) {
-      // Двойное нажатие: лайк уже стоит — считаем, что стоит.
+      // Двойное нажатие: реакция уже стоит — ставим этот смайл.
       if (!(err && err.code === 11000)) {throw err;}
+      await FeedLike.updateOne({ postId: post._id, userId: meId }, { $set: { emoji } });
     }
-    liked = true;
   }
-  const fresh = await FeedPost.findById(post._id).select('likeCount').lean();
-  return { liked, likeCount: Math.max(0, (fresh && fresh.likeCount) || 0) };
+  const [fresh, reactionMap] = await Promise.all([
+    FeedPost.findById(post._id).select('likeCount').lean(),
+    reactionsFor([post._id], meId),
+  ]);
+  const r = reactionMap.get(String(post._id)) || { list: [], mine: null };
+  return {
+    liked: !!r.mine,
+    likeCount: Math.max(0, (fresh && fresh.likeCount) || 0),
+    myReaction: r.mine || null,
+    reactions: r.list || [],
+  };
 }
 
-/** Убрать пост со всеми файлами и лайками. */
 async function destroyPost(post) {
   await FeedLike.deleteMany({ postId: post._id });
   await FeedPost.deleteOne({ _id: post._id });
@@ -507,6 +554,7 @@ module.exports = {
   assertCanPublish,
   publishPhoto,
   toggleLike,
+  ALLOWED_REACTIONS,
   deleteOwnPost,
   hidePost,
   deleteUserFeed,
