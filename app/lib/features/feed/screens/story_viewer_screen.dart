@@ -24,10 +24,15 @@ class StoryViewerScreen extends ConsumerStatefulWidget {
     required this.groups,
     this.initialGroup = 0,
     this.initialPostId,
+    this.autoAdvance = true,
   });
 
   final List<StoryGroup> groups;
   final int initialGroup;
+
+  /// false — фото открыто из ленты целиком (23.12.2026): без таймера, не
+  /// закрывается само через 6 секунд.
+  final bool autoAdvance;
 
   /// Открыть на этом фото (из профиля); иначе — с первого непросмотренного.
   final String? initialPostId;
@@ -105,21 +110,20 @@ class _StoryViewerScreenState extends ConsumerState<StoryViewerScreen>
     return p;
   }
 
+  /// Сердце в историях: есть своя реакция — снять, нет — ❤️ (смайлы — в «⋯»).
   Future<void> _like(FeedPost p) async {
     final before = _fresh(p);
-    setState(() => _liked[p.id] = before.copyWith(
-          likedByMe: !before.likedByMe,
-          likeCount: (before.likeCount + (before.likedByMe ? -1 : 1)).clamp(0, 1 << 30),
-        ));
+    final emoji = before.myReaction ?? '❤️';
+    setState(() => _liked[p.id] = before.withReaction(emoji));
     try {
-      final fresh = await ref.read(feedProvider.notifier).toggleLike(before);
+      final fresh = await ref.read(feedProvider.notifier).react(before, emoji);
       ref.read(storiesProvider.notifier).applyPost(fresh);
       if (mounted) setState(() => _liked[p.id] = fresh);
     } catch (e) {
       if (!mounted) return;
       setState(() => _liked[p.id] = before);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(userMessageFor(e, fallback: 'Не удалось поставить лайк')),
+        content: Text(userMessageFor(e, fallback: 'Не удалось поставить реакцию')),
       ));
     }
   }
@@ -128,9 +132,12 @@ class _StoryViewerScreenState extends ConsumerState<StoryViewerScreen>
     if (_loadedId == post.id) return;
     _loadedId = post.id;
     ref.read(storiesProvider.notifier).markViewed(post.id);
-    _progress
-      ..reset()
-      ..forward();
+    _progress.reset();
+    _play();
+  }
+
+  void _play() {
+    if (widget.autoAdvance) _progress.forward();
   }
 
   void _close() {
@@ -210,7 +217,9 @@ class _StoryViewerScreenState extends ConsumerState<StoryViewerScreen>
           !post.isMine;
       _dropCurrent(wholeAuthor: blocked);
     } else {
-      _progress.forward();
+      // Могла поставить смайл в меню — свежая реакция в ленте и историях.
+      setState(() => _liked.remove(post.id));
+      _play();
     }
   }
 
@@ -247,6 +256,7 @@ class _StoryViewerScreenState extends ConsumerState<StoryViewerScreen>
                     return _StoryPage(
                       group: group,
                       index: index,
+                      showBars: widget.autoAdvance,
                       active: g == _group,
                       progress: _progress,
                       fresh: _fresh,
@@ -255,7 +265,7 @@ class _StoryViewerScreenState extends ConsumerState<StoryViewerScreen>
                       onPrev: _prev,
                       onPause: () => _progress.stop(),
                       onResume: () {
-                        if (_loadedId != null) _progress.forward();
+                        if (_loadedId != null) _play();
                       },
                       onClose: _close,
                       onMenu: _menu,
@@ -263,7 +273,7 @@ class _StoryViewerScreenState extends ConsumerState<StoryViewerScreen>
                       onAuthor: (id) {
                         _progress.stop();
                         context.push(Routes.userProfile(id)).then((_) {
-                          if (mounted) _progress.forward();
+                          if (mounted) _play();
                         });
                       },
                     );
@@ -291,10 +301,14 @@ class _StoryPage extends StatelessWidget {
     required this.onMenu,
     required this.onLike,
     required this.onAuthor,
+    this.showBars = true,
   });
 
   final StoryGroup group;
   final int index;
+
+  /// Полоски таймера сверху; нет — фото открыто из ленты.
+  final bool showBars;
   final bool active;
   final AnimationController progress;
   final FeedPost Function(FeedPost) fresh;
@@ -391,6 +405,7 @@ class _StoryPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (showBars)
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
                 child: Row(
