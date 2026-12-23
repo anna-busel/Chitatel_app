@@ -408,18 +408,52 @@ describe('истории (H3)', () => {
 
 /* -------------------------------- лайки -------------------------------- */
 
-describe('лайки (H8)', () => {
+describe('лайки и реакции (H8)', () => {
   test('поставить, снять; счётчик и likedByMe', async () => {
     const id = seedPost(A, 1);
     let r = await call('POST', `/api/feed/${id}/like`, B);
-    expect(r.body.data).toEqual({ liked: true, likeCount: 1 });
+    expect(r.body.data).toEqual({ liked: true, likeCount: 1, myReaction: '❤️', reactions: [{ emoji: '❤️', count: 1 }] });
     await call('POST', `/api/feed/${id}/like`, C);
     let feed = await call('GET', '/api/feed', B);
     expect(feed.body.data.posts[0]).toMatchObject({ likeCount: 2, likedByMe: true });
     r = await call('POST', `/api/feed/${id}/like`, B);
-    expect(r.body.data).toEqual({ liked: false, likeCount: 1 });
+    expect(r.body.data).toEqual({ liked: false, likeCount: 1, myReaction: null, reactions: [{ emoji: '❤️', count: 1 }] });
     feed = await call('GET', '/api/feed', B);
     expect(feed.body.data.posts[0]).toMatchObject({ likeCount: 1, likedByMe: false });
+  });
+
+  test('реакции смайлами: поставить, сменить, снять, порядок набора чата', async () => {
+    const id = seedPost(A, 1);
+    let r = await call('POST', `/api/feed/${id}/like`, B, { emoji: '🔥' });
+    expect(r.body.data).toMatchObject({ liked: true, likeCount: 1, myReaction: '🔥' });
+    await call('POST', `/api/feed/${id}/like`, C, { emoji: '❤️' });
+    // Другой смайл заменяет прежний: счётчик тот же, реакция одна.
+    r = await call('POST', `/api/feed/${id}/like`, B, { emoji: '👍' });
+    expect(r.body.data).toEqual({
+      liked: true, likeCount: 2, myReaction: '👍',
+      reactions: [{ emoji: '❤️', count: 1 }, { emoji: '👍', count: 1 }],
+    });
+    expect(FeedLike.__store.filter((l) => l.postId === id)).toHaveLength(2);
+    const feed = await call('GET', '/api/feed', C);
+    expect(feed.body.data.posts[0]).toMatchObject({
+      likeCount: 2, likedByMe: true, myReaction: '❤️',
+      reactions: [{ emoji: '❤️', count: 1 }, { emoji: '👍', count: 1 }],
+    });
+    // Тот же смайл ещё раз — снять.
+    r = await call('POST', `/api/feed/${id}/like`, B, { emoji: '👍' });
+    expect(r.body.data).toMatchObject({ liked: false, likeCount: 1, myReaction: null });
+    // Чужой смайл — 400.
+    expect((await call('POST', `/api/feed/${id}/like`, B, { emoji: '💩' })).status).toBe(400);
+  });
+
+  test('старый лайк без emoji считается ❤️', async () => {
+    const id = seedPost(A, 1);
+    FeedLike.__store.push({ _id: '6e0000000000000000000099', postId: id, userId: B });
+    FeedPost.__store.find((p) => p._id === id).likeCount = 1;
+    const feed = await call('GET', '/api/feed', B);
+    expect(feed.body.data.posts[0]).toMatchObject({ myReaction: '❤️', reactions: [{ emoji: '❤️', count: 1 }] });
+    const r = await call('POST', `/api/feed/${id}/like`, B);
+    expect(r.body.data).toMatchObject({ liked: false, likeCount: 0, reactions: [] });
   });
 
   test('скрытый пост и пост заблокированной — 404', async () => {
