@@ -14,7 +14,7 @@ import '../../../core/network/api_endpoints.dart';
 ///   GET    /api/feed?cursor&userId — лента по 20 (userId — фото одной участницы)
 ///   GET    /api/feed/stories       — истории за 24 часа, по людям
 ///   POST   /api/feed               — фото (photo, preview, caption, книга)
-///   POST   /api/feed/:id/like      — поставить / снять лайк
+///   POST   /api/feed/:id/like      — реакция {emoji}: поставить / сменить / снять
 ///   DELETE /api/feed/:id           — удалить своё фото
 ///   POST   /api/admin/feed/:id/hide — Анна: скрыть фото
 ///
@@ -66,6 +66,28 @@ class FeedBook {
   }
 }
 
+/// Смайлы реакций — тот же набор, что в чате клуба (`kAllowedReactions`,
+/// сервер ChatMessage.ALLOWED_REACTIONS), в том же порядке.
+const List<String> kFeedReactions = ['❤️', '👍', '🔥', '👏', '🥲', '🙏'];
+
+/// Реакция под фото: смайл и сколько участниц его поставили.
+class FeedReaction {
+  const FeedReaction(this.emoji, this.count);
+  final String emoji;
+  final int count;
+
+  static List<FeedReaction> listFrom(dynamic raw) => raw is List
+      ? raw
+          .whereType<Map>()
+          .map((r) => FeedReaction(
+                (r['emoji'] ?? '').toString(),
+                r['count'] is num ? (r['count'] as num).toInt() : 0,
+              ))
+          .where((r) => r.emoji.isNotEmpty && r.count > 0)
+          .toList()
+      : const [];
+}
+
 class FeedPost {
   const FeedPost({
     required this.id,
@@ -80,6 +102,8 @@ class FeedPost {
     this.width,
     this.height,
     this.book,
+    this.myReaction,
+    this.reactions = const [],
   });
 
   final String id;
@@ -95,6 +119,12 @@ class FeedPost {
   final bool isMine;
   final DateTime createdAt;
 
+  /// Моя реакция (смайл) или null. Одна реакция на фото, как в чате.
+  final String? myReaction;
+
+  /// Реакции под фото в порядке [kFeedReactions]; likeCount — их сумма.
+  final List<FeedReaction> reactions;
+
   /// Ширина / высота полного фото; не знаем — 4:5.
   double get aspectRatio {
     final w = width;
@@ -105,7 +135,14 @@ class FeedPost {
     return (w / h).clamp(4 / 5, 1.91);
   }
 
-  FeedPost copyWith({int? likeCount, bool? likedByMe}) => FeedPost(
+  FeedPost copyWith({
+    int? likeCount,
+    bool? likedByMe,
+    String? myReaction,
+    bool clearMyReaction = false,
+    List<FeedReaction>? reactions,
+  }) =>
+      FeedPost(
         id: id,
         author: author,
         photoUrl: photoUrl,
@@ -118,9 +155,46 @@ class FeedPost {
         likedByMe: likedByMe ?? this.likedByMe,
         isMine: isMine,
         createdAt: createdAt,
+        myReaction: clearMyReaction ? null : (myReaction ?? this.myReaction),
+        reactions: reactions ?? this.reactions,
       );
 
+  /// Как станет после нажатия на смайл (сразу на экране, до ответа сервера):
+  /// тот же — снять, другой — заменить, не было — поставить.
+  FeedPost withReaction(String emoji) {
+    final counts = {for (final r in reactions) r.emoji: r.count};
+    final old = myReaction;
+    if (old != null) counts[old] = (counts[old] ?? 1) - 1;
+    final removing = old == emoji;
+    if (!removing) counts[emoji] = (counts[emoji] ?? 0) + 1;
+    final list = [
+      for (final e in kFeedReactions)
+        if ((counts[e] ?? 0) > 0) FeedReaction(e, counts[e]!),
+    ];
+    final total = list.fold<int>(0, (sum, r) => sum + r.count);
+    return copyWith(
+      reactions: list,
+      likeCount: total,
+      likedByMe: !removing,
+      myReaction: removing ? null : emoji,
+      clearMyReaction: removing,
+    );
+  }
+
   static int? _intOrNull(dynamic v) => v is num ? v.toInt() : null;
+
+  /// Сервер до 23.12 отдавал только likedByMe — тогда это ❤️.
+  static String? _myReactionOf(Map<String, dynamic> j) {
+    final r = (j['myReaction'] ?? '').toString();
+    if (r.isNotEmpty) return r;
+    return j['likedByMe'] == true ? '❤️' : null;
+  }
+
+  static List<FeedReaction> _reactionsOf(Map<String, dynamic> j) {
+    if (j['reactions'] is List) return FeedReaction.listFrom(j['reactions']);
+    final n = j['likeCount'] is num ? (j['likeCount'] as num).toInt() : 0;
+    return n > 0 ? [FeedReaction('❤️', n)] : const [];
+  }
 
   factory FeedPost.fromJson(Map<String, dynamic> j) {
     final photo = (j['photoUrl'] ?? '').toString();
@@ -143,6 +217,8 @@ class FeedPost {
       isMine: j['isMine'] == true,
       createdAt: DateTime.tryParse((j['createdAt'] ?? '').toString())?.toLocal() ??
           DateTime.now(),
+      myReaction: _myReactionOf(j),
+      reactions: _reactionsOf(j),
     );
   }
 }
@@ -354,13 +430,18 @@ class FeedService {
     );
   }
 
-  /// Лайк: {liked, likeCount}.
-  Future<({bool liked, int likeCount})> toggleLike(String postId) async {
-    final res = await _api.dio.post(ApiEndpoints.feedLike(postId));
+  /// Реакция смайлом (23.12.2026): тот же смайл — снять, другой — заменить.
+  /// Ответ — свежие реакции фото.
+  Future<({bool liked, int likeCount, String? myReaction, List<FeedReaction> reactions})>
+      react(String postId, String emoji) async {
+    final res = await _api.dio.post(ApiEndpoints.feedLike(postId), data: {'emoji': emoji});
     final data = _data(res.data);
+    final mine = (data['myReaction'] ?? '').toString();
     return (
       liked: data['liked'] == true,
       likeCount: data['likeCount'] is num ? (data['likeCount'] as num).toInt() : 0,
+      myReaction: mine.isEmpty ? null : mine,
+      reactions: FeedReaction.listFrom(data['reactions']),
     );
   }
 
