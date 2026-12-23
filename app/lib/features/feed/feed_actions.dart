@@ -14,7 +14,7 @@ import 'providers/feed_provider.dart';
 import 'screens/new_post_screen.dart';
 import 'services/feed_service.dart';
 
-/// Общие действия ленты (UPDATES-PLAN H, 18.12.2026): лайк, меню фото
+/// Общие действия ленты (UPDATES-PLAN H, 18.12.2026): реакции, меню фото
 /// (удалить своё, пожаловаться, заблокировать, Анне — скрыть), новое фото.
 /// Ими пользуются карточка ленты, просмотр историй и профиль.
 ///
@@ -28,16 +28,33 @@ void _snack(BuildContext context, String text, {bool error = false}) {
   ));
 }
 
-/// Лайк: и в ленте, и в историях.
-Future<void> toggleFeedLike(BuildContext context, WidgetRef ref, FeedPost post) async {
+/// Реакция смайлом (как в чате клуба): и в ленте, и в историях. Тот же смайл
+/// ещё раз — снять, другой — заменить.
+Future<void> reactToFeedPost(
+  BuildContext context,
+  WidgetRef ref,
+  FeedPost post,
+  String emoji,
+) async {
   try {
-    final fresh = await ref.read(feedProvider.notifier).toggleLike(post);
+    final fresh = await ref.read(feedProvider.notifier).react(post, emoji);
     ref.read(storiesProvider.notifier).applyPost(fresh);
   } catch (e) {
     if (context.mounted) {
-      _snack(context, userMessageFor(e, fallback: 'Не удалось поставить лайк'), error: true);
+      _snack(context, userMessageFor(e, fallback: 'Не удалось поставить реакцию'), error: true);
     }
   }
+}
+
+/// Кнопка-сердце (истории, пустая лента реакций): есть своя реакция — снять,
+/// нет — поставить ❤️.
+Future<void> toggleFeedLike(BuildContext context, WidgetRef ref, FeedPost post) =>
+    reactToFeedPost(context, ref, post, post.myReaction ?? '❤️');
+
+/// Двойное нажатие по фото — ❤️ (если уже ❤️, ничего не меняет).
+Future<void> doubleTapFeedLike(BuildContext context, WidgetRef ref, FeedPost post) async {
+  if (post.myReaction == '❤️') return;
+  await reactToFeedPost(context, ref, post, '❤️');
 }
 
 void _removeEverywhere(WidgetRef ref, String postId) {
@@ -50,69 +67,34 @@ void _removeAuthorEverywhere(WidgetRef ref, String authorId) {
   ref.read(storiesProvider.notifier).removeAuthor(authorId);
 }
 
-/// Меню фото («⋯»). Возвращает true, если фото пропало с экрана (удалила,
+/// Меню фото («⋯» и зажатие), как меню сообщения в чате клуба: сверху ряд
+/// смайлов-реакций, под ним действия. Возвращает true, если фото пропало с экрана (удалила,
 /// пожаловалась, заблокировала автора, Анна скрыла) — просмотр историй
 /// переходит дальше.
 Future<bool> showFeedPostMenu(BuildContext context, WidgetRef ref, FeedPost post) async {
   final isAdmin = ref.read(isAdminProvider);
-  final action = await showModalBottomSheet<String>(
+  final action = await showGeneralDialog<String>(
     context: context,
-    backgroundColor: AppColors.background,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (ctx) => SafeArea(
-      child: SheetScroll(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 8),
-            if (!post.isMine && post.author.id.isNotEmpty)
-              ListTile(
-                leading: const Icon(Icons.person_outline, color: AppColors.textSecondary),
-                title: Text('Профиль автора', style: AppTypography.body),
-                onTap: () => Navigator.of(ctx).pop('profile'),
-              ),
-            if (post.isMine)
-              ListTile(
-                leading: const Icon(Icons.delete_outline, color: AppColors.error),
-                title: Text('Удалить фото',
-                    style: AppTypography.body.copyWith(color: AppColors.error)),
-                onTap: () => Navigator.of(ctx).pop('delete'),
-              )
-            else ...[
-              ListTile(
-                leading: const Icon(Icons.flag_outlined, color: AppColors.textSecondary),
-                title: Text('Пожаловаться', style: AppTypography.body),
-                onTap: () => Navigator.of(ctx).pop('report'),
-              ),
-              if (!post.author.isAdmin)
-                ListTile(
-                  leading: const Icon(Icons.block, color: AppColors.textSecondary),
-                  title: Text(
-                    post.author.name.isEmpty
-                        ? 'Заблокировать автора'
-                        : 'Заблокировать ${post.author.name}',
-                    style: AppTypography.body,
-                  ),
-                  onTap: () => Navigator.of(ctx).pop('block'),
-                ),
-              if (isAdmin)
-                ListTile(
-                  leading: const Icon(Icons.visibility_off_outlined, color: AppColors.error),
-                  title: Text('Скрыть у всех',
-                      style: AppTypography.body.copyWith(color: AppColors.error)),
-                  onTap: () => Navigator.of(ctx).pop('hide'),
-                ),
-            ],
-            const SizedBox(height: 8),
-          ],
-        ),
+    barrierDismissible: true,
+    barrierLabel: 'Меню фото',
+    barrierColor: Colors.black.withOpacity(0.45),
+    transitionDuration: const Duration(milliseconds: 180),
+    pageBuilder: (ctx, _, __) => _FeedActionMenu(post: post, isAdmin: isAdmin),
+    transitionBuilder: (ctx, anim, _, child) => FadeTransition(
+      opacity: anim,
+      child: ScaleTransition(
+        scale: Tween<double>(begin: 0.85, end: 1.0)
+            .animate(CurvedAnimation(parent: anim, curve: Curves.easeOutBack)),
+        child: child,
       ),
     ),
   );
   if (action == null || !context.mounted) return false;
 
+  if (action.startsWith('react:')) {
+    await reactToFeedPost(context, ref, post, action.substring(6));
+    return false;
+  }
   switch (action) {
     case 'profile':
       context.push(Routes.userProfile(post.author.id));
@@ -255,4 +237,122 @@ Future<NewPostResult?> openNewPost(
     ref.read(storiesProvider.notifier).load();
   }
   return result;
+}
+
+/// Меню фото — как `_ActionMenuContent` чата клуба: «пилюля» со смайлами,
+/// под ней карточка действий. Выбор возвращается строкой: `react:<смайл>`,
+/// `profile`, `delete`, `report`, `block`, `hide`.
+class _FeedActionMenu extends StatelessWidget {
+  const _FeedActionMenu({required this.post, required this.isAdmin});
+
+  final FeedPost post;
+  final bool isAdmin;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget tile(IconData icon, String label, String value, {bool danger = false}) {
+      final color = danger ? AppColors.error : null;
+      return InkWell(
+        onTap: () => Navigator.of(context).pop(value),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+          child: Row(
+            children: [
+              Icon(icon, size: 21, color: color ?? AppColors.textSecondary),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(label, style: AppTypography.body.copyWith(color: color)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final authorName = post.author.name;
+    return Center(
+      child: SheetScroll(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+          child: Material(
+            color: Colors.transparent,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppColors.cardBackground,
+                    borderRadius: BorderRadius.circular(28),
+                    boxShadow: AppColors.cardShadow,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: kFeedReactions.map((emoji) {
+                      final mine = post.myReaction == emoji;
+                      return Semantics(
+                        button: true,
+                        label: mine ? 'Убрать реакцию $emoji' : 'Реакция $emoji',
+                        child: GestureDetector(
+                          onTap: () => Navigator.of(context).pop('react:$emoji'),
+                          child: Container(
+                            margin: const EdgeInsets.symmetric(horizontal: 2),
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: mine
+                                  ? AppColors.terracotta.withOpacity(0.15)
+                                  : Colors.transparent,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Text(
+                              emoji,
+                              style: const TextStyle(fontSize: 30),
+                              textScaler: TextScaler.noScaling,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  width: 260,
+                  decoration: BoxDecoration(
+                    color: AppColors.cardBackground,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: AppColors.cardShadow,
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!post.isMine && post.author.id.isNotEmpty)
+                        tile(Icons.person_outline, 'Профиль автора', 'profile'),
+                      if (post.isMine)
+                        tile(Icons.delete_outline, 'Удалить фото', 'delete', danger: true)
+                      else ...[
+                        tile(Icons.flag_outlined, 'Пожаловаться', 'report'),
+                        if (!post.author.isAdmin)
+                          tile(
+                            Icons.block,
+                            authorName.isEmpty
+                                ? 'Заблокировать автора'
+                                : 'Заблокировать $authorName',
+                            'block',
+                          ),
+                        if (isAdmin)
+                          tile(Icons.visibility_off_outlined, 'Скрыть у всех', 'hide',
+                              danger: true),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

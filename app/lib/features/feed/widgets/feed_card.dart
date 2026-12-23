@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/router/routes.dart';
@@ -7,6 +8,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../social/screens/friends_screen.dart' show SocialAvatar;
 import '../feed_actions.dart';
+import '../screens/story_viewer_screen.dart';
 import '../services/feed_service.dart';
 
 /// «5 мин», «3 ч», «вчера», «12 декабря».
@@ -28,7 +30,8 @@ String feedTimeLabel(DateTime at, [DateTime? now]) {
   return at.year == n.year ? label : '$label ${at.year}';
 }
 
-/// Кнопка «❤️ N» — в ленте и в просмотре историй.
+/// Кнопка «❤️ N» (своя реакция — её смайл) — в просмотре историй и в ленте,
+/// пока у фото нет реакций.
 class FeedLikeButton extends StatelessWidget {
   const FeedLikeButton({
     super.key,
@@ -47,7 +50,8 @@ class FeedLikeButton extends StatelessWidget {
   /// «таблетка» с ❤️ и числом, свой лайк — винная рамка и винное число.
   @override
   Widget build(BuildContext context) {
-    final mine = post.likedByMe;
+    final mine = post.myReaction != null;
+    final emoji = post.myReaction ?? '❤️';
     final Color bg;
     final Color borderColor;
     final Color countColor;
@@ -68,8 +72,8 @@ class FeedLikeButton extends StatelessWidget {
     return Semantics(
       button: true,
       label: mine
-          ? 'Убрать лайк, сейчас ${post.likeCount}'
-          : 'Поставить лайк, сейчас ${post.likeCount}',
+          ? 'Убрать реакцию, сейчас ${post.likeCount}'
+          : 'Поставить реакцию, сейчас ${post.likeCount}',
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
@@ -86,7 +90,7 @@ class FeedLikeButton extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text('❤️', style: TextStyle(fontSize: 16)),
+                Text(emoji, style: const TextStyle(fontSize: 16)),
                 if (post.likeCount > 0) ...[
                   const SizedBox(width: 5),
                   Text(
@@ -97,6 +101,88 @@ class FeedLikeButton extends StatelessWidget {
                     ),
                   ),
                 ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Реакции под фото — как под сообщением в чате клуба (`_ReactionsRow`):
+/// «таблетка» на каждый смайл с числом, своя — винная рамка. Нажатие на
+/// таблетку ставит или снимает этот смайл. Реакций нет — одна ❤️.
+class FeedReactionsRow extends ConsumerWidget {
+  const FeedReactionsRow({super.key, required this.post});
+
+  final FeedPost post;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (post.reactions.isEmpty) {
+      return FeedLikeButton(post: post, onTap: () => toggleFeedLike(context, ref, post));
+    }
+    return Wrap(
+      spacing: 2,
+      children: [
+        for (final r in post.reactions)
+          _ReactionChip(
+            emoji: r.emoji,
+            count: r.count,
+            mine: post.myReaction == r.emoji,
+            onTap: () => reactToFeedPost(context, ref, post, r.emoji),
+          ),
+      ],
+    );
+  }
+}
+
+class _ReactionChip extends StatelessWidget {
+  const _ReactionChip({
+    required this.emoji,
+    required this.count,
+    required this.mine,
+    required this.onTap,
+  });
+
+  final String emoji;
+  final int count;
+  final bool mine;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: mine ? 'Убрать реакцию $emoji, $count' : 'Реакция $emoji, $count',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: BoxDecoration(
+              color: mine ? AppColors.terracotta.withOpacity(0.12) : AppColors.surfaceLight,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: mine ? AppColors.terracotta : AppColors.border,
+                width: mine ? 1.4 : 1,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(emoji, style: const TextStyle(fontSize: 16)),
+                const SizedBox(width: 5),
+                Text(
+                  '$count',
+                  style: AppTypography.small.copyWith(
+                    color: mine ? AppColors.terracotta : AppColors.textSecondary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ],
             ),
           ),
@@ -166,13 +252,29 @@ class FeedBookChip extends StatelessWidget {
   }
 }
 
-/// Карточка фото в ленте на Главной (H5): автор, время, фото, «❤️ N», книга,
-/// подпись. Двойной тап по фото — лайк. «⋯» — удалить своё / пожаловаться /
-/// заблокировать / Анне — скрыть.
+/// Карточка фото в ленте на Главной (H5): автор, время, фото, реакции, книга,
+/// подпись. Как в чате клуба (23.12.2026): нажатие на фото — открыть целиком,
+/// двойное — ❤️, зажатие и «⋯» — смайлы и меню (удалить своё / пожаловаться /
+/// заблокировать / Анне — скрыть).
 class FeedCard extends ConsumerWidget {
   const FeedCard({super.key, required this.post});
 
   final FeedPost post;
+
+  /// Фото целиком — тот же просмотр, что у историй и фото в профиле, но без
+  /// таймера.
+  void _openFull(BuildContext context) {
+    Navigator.of(context).push(MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => StoryViewerScreen(
+        groups: [
+          StoryGroup(author: post.author, posts: [post], isMe: post.isMine, isFriend: false),
+        ],
+        initialPostId: post.id,
+        autoAdvance: false,
+      ),
+    ));
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -226,7 +328,12 @@ class FeedCard extends ConsumerWidget {
             ),
           ),
           GestureDetector(
-            onDoubleTap: post.likedByMe ? null : () => toggleFeedLike(context, ref, post),
+            onTap: () => _openFull(context),
+            onDoubleTap: () => doubleTapFeedLike(context, ref, post),
+            onLongPress: () {
+              HapticFeedback.mediumImpact();
+              showFeedPostMenu(context, ref, post);
+            },
             child: AspectRatio(
               aspectRatio: post.aspectRatio,
               child: CachedNetworkImage(
@@ -245,7 +352,7 @@ class FeedCard extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(8, 6, 16, 0),
             child: Row(
               children: [
-                FeedLikeButton(post: post, onTap: () => toggleFeedLike(context, ref, post)),
+                Flexible(child: FeedReactionsRow(post: post)),
                 const SizedBox(width: 8),
                 if (post.book != null)
                   Flexible(
