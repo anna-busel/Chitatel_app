@@ -998,9 +998,22 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
       if (!mounted) return;
       final ctx = _jumpKey.currentContext;
       if (ctx == null) continue;
+      // Лента reverse: 0 — низ экрана, 1.0 — верх. Короткое сообщение ставим
+      // чуть выше центра (виден контекст под ним). Длинное (больше половины
+      // экрана, например закреп Анны) — началом к верху ленты, иначе
+      // открывается его середина или конец.
+      var alignment = 0.4;
+      final box = ctx.findRenderObject();
+      if (box is RenderBox &&
+          box.hasSize &&
+          _scrollController.hasClients &&
+          box.size.height >
+              _scrollController.position.viewportDimension * 0.5) {
+        alignment = 1.0;
+      }
       await Scrollable.ensureVisible(
         ctx,
-        alignment: 0.4, // чуть выше центра — виден контекст под сообщением
+        alignment: alignment,
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOut,
       );
