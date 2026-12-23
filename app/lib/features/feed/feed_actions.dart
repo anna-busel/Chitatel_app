@@ -8,6 +8,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../shared/widgets/community_rules_sheet.dart';
 import '../../shared/widgets/fit_or_scroll.dart';
+import '../../shared/utils/photo_crop.dart';
 import '../../shared/widgets/report_sheet.dart';
 import '../profile/providers/profile_provider.dart';
 import 'providers/feed_provider.dart';
@@ -222,10 +223,20 @@ Future<NewPostResult?> openNewPost(
     return null;
   }
   if (picked == null || !context.mounted) return null;
+  // Выбор зоны (23.12.2026): рамка 4:5 / 1:1 / 4:3 / 16:9 — в ленте фото
+  // видно целиком. Закрыла окно — фото не публикуем.
+  String? path;
+  try {
+    path = await cropFeedPhoto(picked.path);
+  } catch (_) {
+    if (context.mounted) _snack(context, 'Не удалось обрезать фото', error: true);
+    return null;
+  }
+  if (path == null || !context.mounted) return null;
   final result = await Navigator.of(context).push<NewPostResult>(
     MaterialPageRoute(
       fullscreenDialog: true,
-      builder: (_) => NewPostScreen(imagePath: picked!.path, forStreak: forStreak),
+      builder: (_) => NewPostScreen(imagePath: path!, forStreak: forStreak),
     ),
   );
   if (result != null && result.post != null) {
