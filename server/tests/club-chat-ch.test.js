@@ -161,8 +161,9 @@ beforeEach(() => {
   chatUnread.getReadState.mockResolvedValue(null);
 });
 
-async function call(method, path, { user, body } = {}) {
+async function call(method, path, { user, body, ua } = {}) {
   const headers = { 'content-type': 'application/json' };
+  if (ua) headers['user-agent'] = ua;
   if (user) headers['x-test-user'] = user;
   const res = await fetch(baseUrl + path, {
     method,
@@ -176,7 +177,7 @@ async function call(method, path, { user, body } = {}) {
   } catch (_) {
     json = null;
   }
-  return { status: res.status, body: json, text, type: res.headers.get('content-type') };
+  return { status: res.status, body: json, text, type: res.headers.get('content-type'), headers: res.headers };
 }
 
 const msg = (n, extra = {}) => ({
@@ -376,7 +377,30 @@ describe('CH2 ссылки на сообщения', () => {
     expect(page.status).toBe(200);
     expect(page.type).toMatch(/text\/html/);
     expect(page.text).toContain('play.google.com/store/apps/details?id=app.chitatel');
+    expect(page.text).toContain('apps.apple.com/app/id6779357856');
     expect(page.text).not.toContain('сообщение 1');
+    expect(page.text).not.toContain('<script'); // компьютер: только магазины
+
+    // 24.12.2026: айфон — сам открывает chitatel://, не вышло — App Store.
+    const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Telegram-iOS';
+    const ios = await call('GET', `/m/${M(1).toUpperCase()}`, { ua: IPHONE });
+    expect(ios.status).toBe(200);
+    expect(ios.text).toContain(`chitatel://app/m/${M(1)}`);
+    expect(ios.text).toContain('Скачать в App Store');
+    expect(ios.text).not.toContain('Google Play');
+    const nonce = /<script nonce="([^"]+)"/.exec(ios.text)[1];
+    expect(ios.headers.get('content-security-policy')).toContain(`script-src 'nonce-${nonce}'`);
+
+    // Android — intent:// с запасным адресом Google Play.
+    const ANDROID = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0 Mobile';
+    const and = await call('GET', `/m/${M(1)}`, { ua: ANDROID });
+    expect(and.text).toContain(
+      `intent://app/m/${M(1)}#Intent;scheme=chitatel;package=app.chitatel;` +
+        `S.browser_fallback_url=${encodeURIComponent('https://play.google.com/store/apps/details?id=app.chitatel')};end`
+    );
+    expect(and.text).not.toContain('App Store');
+
+    expect((await call('GET', `/m/${M(1)}x`)).status).toBe(404);
 
     const aasa = await call('GET', '/.well-known/apple-app-site-association');
     expect(aasa.type).toMatch(/application\/json/);
