@@ -60,6 +60,17 @@
                       android:host="api.chitatel.app"
                       android:pathPrefix="/m/"/>
             </intent-filter>
+            <!-- 24.12.2026: своя схема chitatel://app/m/<id> — её открывает страница
+                 ссылки на сообщение (intent:// из браузера Telegram и т. п.),
+                 когда App Link не сработал. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="chitatel"
+                      android:host="app"
+                      android:pathPrefix="/m/"/>
+            </intent-filter>
             <meta-data
                 android:name="flutter_deeplinking_enabled"
                 android:value="true"/>
