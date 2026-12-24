@@ -4,7 +4,8 @@
  * https://api.chitatel.app/m/<id сообщения> — кнопка «Скопировать ссылку».
  * - Установлено приложение и включены Universal Links (iOS) / App Links
  *   (Android) — система открывает приложение, сюда запрос не приходит.
- * - Иначе — эта страница: «Откройте в приложении ЧИТАТЕЛЬ» + магазины.
+ * - Иначе — эта страница: сама пробует открыть приложение (chitatel:// или
+ *   intent://), не вышло — магазин (см. messagePage).
  *   Никаких данных о сообщении страница не показывает (чат закрытый).
  *
  * Файлы проверки домена:
@@ -14,10 +15,11 @@
  * - /.well-known/assetlinks.json — пакет app.chitatel, отпечатки SHA-256 ключа
  *   подписи из Play Console → ANDROID_CERT_SHA256 (через запятую).
  *
- * Ссылки на магазины: APP_STORE_URL, PLAY_STORE_URL в .env (Play — по
- * умолчанию по applicationId).
+ * Ссылки на магазины: APP_STORE_URL, PLAY_STORE_URL в .env (по умолчанию —
+ * Apple ID 6779357856 и applicationId).
  */
 
+const crypto = require('crypto');
 const { Router } = require('express');
 
 const IOS_APP_ID = '669ZY8S56N.app.chitatel.ios';
@@ -76,13 +78,66 @@ function escapeHtml(s) {
   })[c]);
 }
 
-function messagePage() {
-  const appStore = process.env.APP_STORE_URL || '';
+const APP_SCHEME = 'chitatel';
+// Apple ID приложения в App Store (тот же, что APP_STORE_APPLE_ID в codemagic.yaml).
+const DEFAULT_APP_STORE_URL = 'https://apps.apple.com/app/id6779357856';
+
+/** iPhone / iPad / Android / прочее — по User-Agent. */
+function platformOf(ua) {
+  const s = String(ua || '');
+  if (/Android/i.test(s)) return 'android';
+  if (/iPhone|iPad|iPod/i.test(s)) return 'ios';
+  return 'other';
+}
+
+/**
+ * Страница ссылки на сообщение (24.12.2026). Сюда попадают, когда система не
+ * открыла приложение сама: встроенный браузер Telegram и других мессенджеров,
+ * адрес, вставленный в Safari, телефон без приложения.
+ * - Android: intent:// — Chrome открывает приложение, а если его нет, сам
+ *   уходит на S.browser_fallback_url (Google Play).
+ * - iPhone: переход на chitatel://app/m/<id> (схема из Info.plist). Если через
+ *   2,5 с страница всё ещё на экране и в фокусе (приложение не открылось и
+ *   iOS не показывает свой вопрос «Открыть в ЧИТАТЕЛЬ?») — App Store.
+ * - Кнопки на странице повторяют то же руками.
+ * Скрипт инлайновый, с nonce: общий CSP helmet инлайн запрещает.
+ */
+function messagePage(messageId, platform, nonce) {
+  const appStore = process.env.APP_STORE_URL || DEFAULT_APP_STORE_URL;
   const play =
     process.env.PLAY_STORE_URL ||
     `https://play.google.com/store/apps/details?id=${ANDROID_PACKAGE}`;
-  const btn = (href, text) =>
-    `<a class="btn" href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
+  const schemeUrl = `${APP_SCHEME}://app/m/${messageId}`;
+  const intentUrl =
+    `intent://app/m/${messageId}#Intent;scheme=${APP_SCHEME};` +
+    `package=${ANDROID_PACKAGE};` +
+    `S.browser_fallback_url=${encodeURIComponent(play)};end`;
+  const openUrl = platform === 'android' ? intentUrl : schemeUrl;
+  const btn = (href, text, cls = 'btn') =>
+    `<a class="${cls}" href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
+
+  let buttons;
+  if (platform === 'ios') {
+    buttons = btn(openUrl, 'Открыть в приложении') + btn(appStore, 'Скачать в App Store', 'btn alt');
+  } else if (platform === 'android') {
+    buttons = btn(openUrl, 'Открыть в приложении') + btn(play, 'Скачать в Google Play', 'btn alt');
+  } else {
+    buttons = btn(appStore, 'App Store') + btn(play, 'Google Play');
+  }
+
+  // Данные для скрипта — JSON без «<», чтобы не закрыть тег.
+  const data = JSON.stringify({ platform, open: openUrl, store: appStore }).replace(/</g, '\\u003c');
+  const script =
+    platform === 'other'
+      ? ''
+      : `<script nonce="${nonce}">(function(){var d=${data};var t=null;` +
+        `function stop(){if(t){clearTimeout(t);t=null;}}` +
+        `document.addEventListener('visibilitychange',function(){if(document.hidden)stop();});` +
+        `window.addEventListener('pagehide',stop);window.addEventListener('blur',stop);` +
+        `if(d.platform==='ios'){t=setTimeout(function(){t=null;` +
+        `if(!document.hidden&&document.hasFocus()){window.location.href=d.store;}},2500);}` +
+        `window.location.href=d.open;})();</script>`;
+
   return `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -94,18 +149,28 @@ main{max-width:360px;padding:32px 24px;text-align:center}
 h1{font-family:Georgia,serif;font-size:24px;margin:0 0 12px}
 p{font-size:15px;line-height:1.5;color:#666;margin:0 0 24px}
 .btn{display:block;background:#750009;color:#fff;text-decoration:none;border-radius:12px;padding:14px;font-weight:600;margin-bottom:12px}
+.btn.alt{background:#fff;color:#750009;border:1px solid #750009}
 </style></head>
 <body><main>
 <h1>Сообщение в чате клуба</h1>
-<p>Откройте ссылку на телефоне, где установлено приложение ЧИТАТЕЛЬ, — оно откроется прямо на этом сообщении.</p>
-${appStore ? btn(appStore, 'App Store') : '<p>В App Store: найдите «ЧИТАТЕЛЬ».</p>'}
-${btn(play, 'Google Play')}
-</main></body></html>`;
+<p>Сообщение откроется в приложении ЧИТАТЕЛЬ. Если приложения нет — скачайте его и откройте ссылку ещё раз.</p>
+${buttons}
+</main>
+${script}
+</body></html>`;
 }
 
-router.get(/^\/m\/[0-9a-fA-F]{24}\/?$/, (_req, res) => {
+router.get(/^\/m\/([0-9a-fA-F]{24})\/?$/, (req, res) => {
+  const nonce = crypto.randomBytes(16).toString('base64');
   res.set('Cache-Control', 'no-store');
-  res.type('html').send(messagePage());
+  res.set(
+    'Content-Security-Policy',
+    `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; ` +
+      "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  );
+  res
+    .type('html')
+    .send(messagePage(req.params[0].toLowerCase(), platformOf(req.get('user-agent')), nonce));
 });
 
 module.exports = router;

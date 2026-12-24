@@ -28,6 +28,20 @@
 	     (маршрут /m/:messageId — открыть чат клуба на сообщении). -->
 	<key>FlutterDeepLinkingEnabled</key>
 	<true/>
+	<!-- 24.12.2026: своя схема chitatel://app/m/<id>. Её открывает страница
+	     ссылки на сообщение (server/src/routes/app-links.js), когда iOS не
+	     открыла приложение сама: встроенный браузер Telegram, Safari. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>app.chitatel.ios</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>chitatel</string>
+			</array>
+		</dict>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
