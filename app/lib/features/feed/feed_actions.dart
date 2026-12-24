@@ -297,7 +297,11 @@ class _FeedActionMenu extends StatelessWidget {
                     borderRadius: BorderRadius.circular(28),
                     boxShadow: AppColors.cardShadow,
                   ),
-                  child: Row(
+                  // 24.12.2026: 6 смайликов ~316 pt, на узких экранах (iPhone SE/mini,
+                  // Android 360) не влезают — уменьшаем ряд целиком.
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: kFeedReactions.map((emoji) {
                       final mine = post.myReaction == emoji;
@@ -324,6 +328,7 @@ class _FeedActionMenu extends StatelessWidget {
                         ),
                       );
                     }).toList(),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 10),
