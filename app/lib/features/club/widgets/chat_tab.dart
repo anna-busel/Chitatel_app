@@ -984,7 +984,13 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
     final idx = _messages.indexWhere((m) => m.id == id);
     if (idx == -1) return;
 
-    setState(() => _jumpTargetId = id);
+    // 24.12.2026: подсветка прошлого перехода гаснет через 1,8 с и снимает
+    // ключ — если нажать снова раньше, она сбивала новый переход посередине.
+    _highlightTimer?.cancel();
+    setState(() {
+      _highlightedMessageId = null;
+      _jumpTargetId = id;
+    });
 
     if (_scrollController.hasClients) {
       final max = _scrollController.position.maxScrollExtent;
@@ -993,11 +999,36 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
       _scrollController.jumpTo((max * frac).clamp(0.0, max));
     }
 
-    for (var attempt = 0; attempt < 2; attempt++) {
+    // Прыжок по доле индекса неточный: сообщения разной высоты, и цель может
+    // оказаться далеко за построенными. Пока её нет — оцениваем место по
+    // средней высоте построенных сообщений и докручиваем (до 10 шагов).
+    for (var step = 0; step < 10; step++) {
       await WidgetsBinding.instance.endOfFrame;
-      if (!mounted) return;
+      if (!mounted || _jumpTargetId != id) return;
+      if (_jumpKey.currentContext != null || !_scrollController.hasClients) {
+        break;
+      }
+      final span = _builtSpan();
+      if (span == null) continue;
+      final count = span.last - span.first + 1;
+      final avg = (span.lastEnd - span.firstOffset) / count;
+      final double estimate;
+      if (idx > span.last) {
+        estimate = span.lastEnd + (idx - span.last - 1) * avg;
+      } else if (idx < span.first) {
+        estimate = span.firstOffset - (span.first - idx) * avg;
+      } else {
+        continue; // уже среди построенных — ключ будет в следующем кадре
+      }
+      final pos = _scrollController.position;
+      final target =
+          estimate.clamp(pos.minScrollExtent, pos.maxScrollExtent).toDouble();
+      if ((target - pos.pixels).abs() >= 1) _scrollController.jumpTo(target);
+    }
+
+    for (var attempt = 0; attempt < 2; attempt++) {
       final ctx = _jumpKey.currentContext;
-      if (ctx == null) continue;
+      if (ctx == null) break;
       // Лента reverse: 0 — низ экрана, 1.0 — верх. Короткое сообщение ставим
       // чуть выше центра (виден контекст под ним). Длинное (больше половины
       // экрана, например закреп Анны) — началом к верху ленты, иначе
@@ -1017,9 +1048,42 @@ class _ChatTabState extends ConsumerState<ChatTab> with WidgetsBindingObserver {
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOut,
       );
+      // Второй раз — если высота соседей (картинки, голосовые) доросла.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || _jumpTargetId != id) return;
     }
 
     _highlight(id);
+  }
+
+  /// Построенные сейчас сообщения ленты: первый и последний индекс, начало
+  /// первого и конец последнего (в координатах прокрутки). null — раскладки
+  /// ещё нет.
+  ({int first, double firstOffset, int last, double lastEnd})? _builtSpan() {
+    final sliver = _findListSliver();
+    if (sliver == null) return null;
+    int? first;
+    int? last;
+    var firstOffset = 0.0;
+    var lastEnd = 0.0;
+    RenderBox? child = sliver.firstChild;
+    while (child != null) {
+      final index = sliver.indexOf(child);
+      final offset = sliver.childScrollOffset(child);
+      if (offset != null && child.hasSize && index < _messages.length) {
+        if (first == null || index < first) {
+          first = index;
+          firstOffset = offset;
+        }
+        if (last == null || index > last) {
+          last = index;
+          lastEnd = offset + child.size.height;
+        }
+      }
+      child = sliver.childAfter(child);
+    }
+    if (first == null || last == null) return null;
+    return (first: first, firstOffset: firstOffset, last: last, lastEnd: lastEnd);
   }
 
   Future<void> _jumpToMessage(String? id) async {
