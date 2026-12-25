@@ -49,6 +49,20 @@ function getTransport() {
   return transport;
 }
 
+/**
+ * Служебный заголовок почтового сервиса. Unisender Go принимает настройки
+ * письма через SMTP в заголовке X-UNISENDER-GO (JSON): global_language — язык
+ * их строки и страницы отписки (ru), skip_unsubscribe — убрать их строку
+ * (только после разрешения поддержки Unisender). Другим сервисам — ничего.
+ */
+function providerHeaders() {
+  const c = config.crmMail || {};
+  if (!/unisender/i.test(String(c.host || ''))) {return {};}
+  const opts = { global_language: 'ru' };
+  if (c.skipProviderUnsubscribe) {opts.skip_unsubscribe = 1;}
+  return { 'X-UNISENDER-GO': JSON.stringify(opts) };
+}
+
 /* ------------------------------------------------------------------ *
  *                          ОТПИСКА (F3)                               *
  * ------------------------------------------------------------------ */
@@ -111,7 +125,7 @@ async function send({ to, subject, text, clientId, orderId = null, autoKey, mark
     await CrmSend.updateOne({ _id: rec._id }, { $set: { status: 'skipped', error: 'Почтовый сервис не подключён' } });
     return { status: 'skipped', sendId: rec._id };
   }
-  const headers = {};
+  const headers = providerHeaders();
   if (marketing) {
     headers['List-Unsubscribe'] = `<${unsubUrl(clientId)}>`;
     headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
@@ -301,6 +315,7 @@ function _resetForTests() {
 module.exports = {
   APP_LINE,
   isConfigured,
+  providerHeaders,
   unsubToken,
   unsubUrl,
   verifyUnsub,

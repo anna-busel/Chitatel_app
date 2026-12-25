@@ -145,6 +145,11 @@ const config = {
     pass: process.env.CRM_SMTP_PASS || '',
     from: process.env.CRM_MAIL_FROM || 'Книжный клуб Анны Бусел <club@annabusel.org>',
     replyTo: process.env.CRM_MAIL_REPLY_TO || '',
+    // Unisender Go (24.12.2026): своя строка отписки в каждом письме, по
+    // умолчанию по-английски. global_language=ru — по-русски. Когда поддержка
+    // Unisender разрешит skip_unsubscribe, CRM_MAIL_SKIP_PROVIDER_UNSUB=1:
+    // их строку убираем, остаётся наша отписка (F3) в рекламных письмах.
+    skipProviderUnsubscribe: process.env.CRM_MAIL_SKIP_PROVIDER_UNSUB === '1',
   },
 };
 

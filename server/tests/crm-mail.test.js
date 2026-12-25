@@ -79,6 +79,27 @@ describe('письмо после оплаты', () => {
   });
 });
 
+describe('заголовок Unisender Go (24.12.2026)', () => {
+  const config = require('../src/config');
+  const saved = { ...config.crmMail };
+  afterEach(() => { Object.assign(config.crmMail, saved); });
+
+  test('Unisender: строка отписки сервиса по-русски', () => {
+    Object.assign(config.crmMail, { host: 'smtp.go2.unisender.ru', skipProviderUnsubscribe: false });
+    expect(JSON.parse(mail.providerHeaders()['X-UNISENDER-GO'])).toEqual({ global_language: 'ru' });
+  });
+
+  test('после разрешения поддержки строку сервиса убираем', () => {
+    Object.assign(config.crmMail, { host: 'smtp.go2.unisender.ru', skipProviderUnsubscribe: true });
+    expect(JSON.parse(mail.providerHeaders()['X-UNISENDER-GO'])).toEqual({ global_language: 'ru', skip_unsubscribe: 1 });
+  });
+
+  test('другой сервис — без заголовка', () => {
+    Object.assign(config.crmMail, { host: 'email-smtp.eu-west-1.amazonaws.com' });
+    expect(mail.providerHeaders()).toEqual({});
+  });
+});
+
 describe('отписка', () => {
   test('подпись проверяется, подделка не проходит', () => {
     const t = mail.unsubToken(BUYER._id);
