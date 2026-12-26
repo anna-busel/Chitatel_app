@@ -42,6 +42,10 @@ jest.mock('../src/crm/models/CrmProduct', () => ({ findById: jest.fn() }));
 jest.mock('../src/crm/models/CrmEvent', () => ({ create: jest.fn(() => Promise.resolve({})) }));
 jest.mock('../src/crm/models/CrmBalanceOp', () => ({ create: jest.fn(() => Promise.resolve({})) }));
 jest.mock('../src/config/logger', () => ({ error: jest.fn(), warn: jest.fn(), info: jest.fn() }));
+jest.mock('../src/crm/services/crm-mail.service', () => ({
+  isConfigured: jest.fn(() => true),
+  notifyPaid: jest.fn(() => Promise.resolve({ status: 'sent' })),
+}));
 
 const User = require('../src/models/User');
 const Book = require('../src/models/Book');
@@ -213,6 +217,22 @@ describe('applyOrder: клуб', () => {
     expect(r.action).toBe('not_linked');
     expect(order.granted.at).toBeNull();
     expect(order.save).not.toHaveBeenCalled();
+  });
+
+  test('не связана с приложением — письмо после оплаты всё равно уходит (26.12.2026)', async () => {
+    const mail = require('../src/crm/services/crm-mail.service');
+    mail.notifyPaid.mockClear();
+    const env = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'development';
+    try {
+      setProduct({ grant: { type: 'book', bookSlugs: ['4000_nedel'] } });
+      const order = makeOrder({ clientId: 'c9' });
+      expect((await access.applyOrder(order)).action).toBe('not_linked');
+      await new Promise((r) => setImmediate(r));
+      expect(mail.notifyPaid).toHaveBeenCalledWith(order);
+    } finally {
+      process.env.NODE_ENV = env;
+    }
   });
 
   test('chatForever: месяцы и в clubChatForever', async () => {
