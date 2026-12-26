@@ -206,6 +206,11 @@ async function grantOrder(order, product, who) {
     const client = await CrmClient.findById(recipientId).select('appUserId').lean();
     const user = client && client.appUserId ? await User.findById(client.appUserId) : null;
     if (!user || user.isDeleted) {
+      // 26.12.2026: письмо после оплаты (ссылки на Telegram-каналы, «зарегистрируйтесь
+      // с этой почтой») нужно и тем, у кого ещё нет аккаунта в приложении, —
+      // таких большинство среди покупательниц сайта. Повтора при привязке не
+      // будет: notifyPaid не шлёт второй раз то, что уже ушло.
+      sendPaidLetterLater(order);
       return { action: 'not_linked' };
     }
     ss.userId = user._id;
