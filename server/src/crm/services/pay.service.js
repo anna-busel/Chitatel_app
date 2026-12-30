@@ -16,6 +16,7 @@ const balanceAuth = require('./pay-balance.service');
 const { grantText, catalogCtx } = require('./products.service');
 const providers = require('./pay-providers');
 const { mskDayEnd, mskYmd } = require('../../utils/msk');
+const certificates = require('./certificate.service');
 
 /**
  * Страницы оплаты pay.chitatel.app (CRM-PLAN E3, 01.12.2026).
@@ -108,6 +109,33 @@ function methodsFor(p, methods) {
   }).filter((m) => m.prices.length > 0);
 }
 
+const giftAllowed = (p) => p.cat === 'club' && (p.grant || {}).type !== 'deposit';
+const GIFT_MAX_DAYS = 366;
+
+/**
+ * E10: поля подарка со страницы → { name, from, fromName, wish, design, deliverAt }.
+ * deliverAt — ISO дата-время; в прошлом или в ближайшие 2 минуты — «сразу» (null).
+ */
+function giftDetails(body, buyerName, now) {
+  const g = body || {};
+  const name = String(g.name || '').trim().slice(0, 60);
+  if (!name) {throw bad('Впишите имя получательницы — оно будет на сертификате');}
+  const from = certificates.RELATIONS[g.from] ? g.from : 'friend';
+  const fromName = String(g.fromName || buyerName || '').trim().slice(0, 60);
+  if (!fromName) {throw bad('Впишите ваше имя — оно будет на сертификате');}
+  const wish = String(g.wish || '').trim().replace(/\s+/g, ' ').slice(0, 200) || null;
+  const allowed = certificates.designsFor(now);
+  const design = allowed.includes(Number(g.design)) ? Number(g.design) : allowed[0];
+  let deliverAt = null;
+  if (g.deliverAt) {
+    const d = new Date(g.deliverAt);
+    if (Number.isNaN(d.getTime())) {throw bad('Проверьте дату доставки подарка');}
+    if (d.getTime() > now.getTime() + GIFT_MAX_DAYS * 864e5) {throw bad('Дата доставки — не позже чем через год');}
+    if (d.getTime() > now.getTime() + 120e3) {deliverAt = d;}
+  }
+  return { name, from, fromName, wish, design, deliverAt };
+}
+
 /** То, что видит клиентка. Никаких ID сторов, писем и внутренних заметок. */
 function publicView(p, ctx, methods = []) {
   return {
@@ -119,7 +147,9 @@ function publicView(p, ctx, methods = []) {
     cur: p.cur,
     topup: isTopup(p) ? { min: TOPUP_MIN, max: TOPUP_MAX, cur: 'BYN' } : null,
     sellable: sellable(p),
-    giftAllowed: (p.grant || {}).type !== 'deposit',
+    // E10 (Гульнара 23.12): дарят только участие в клубе — с сертификатом.
+    giftAllowed: giftAllowed(p),
+    gift: giftAllowed(p) ? { designs: certificates.designsFor(new Date()), relations: Object.keys(certificates.RELATIONS) } : null,
     inApp: !['none', 'tier2', 'deposit'].includes((p.grant || {}).type),
     balanceAllowed: balanceAllowed(p, isTopup(p) ? 'BYN' : p.cur),
     methods: methodsFor(p, methods),
@@ -201,7 +231,8 @@ async function clientForEmail(email, name) {
 
 /**
  * POST /api/pay/checkout
- * body: { slug, email, name, amount, promoCode, gift: { email, name }, method, consent }
+ * body: { slug, email, name, amount, promoCode, method, consent,
+ *         gift: { email, name, from, fromName, wish, design, deliverAt } }
  * → { orderNum, next }
  */
 async function checkout(body, now = new Date()) {
@@ -230,15 +261,18 @@ async function checkout(body, now = new Date()) {
   const discount = promo ? promo.discount : 0;
   if (!(price - discount > 0)) {throw bad('Сумма к оплате должна быть больше нуля');}
 
+  const name = String(body.name || '').trim().slice(0, 120);
   let giftEmail = null;
+  let giftExtra = null;
   if (body.gift && body.gift.email) {
     if ((p.grant || {}).type === 'deposit') {throw bad('Пополнение баланса нельзя подарить');}
+    if (!giftAllowed(p)) {throw bad('Подарить можно участие в клубе');}
     giftEmail = normEmail(body.gift.email);
     if (!EMAIL_RX.test(giftEmail)) {throw bad('Проверьте почту получательницы');}
     if (giftEmail === email) {throw bad('Почта получательницы совпадает с вашей');}
+    giftExtra = giftDetails(body.gift, name, now);
   }
 
-  const name = String(body.name || '').trim().slice(0, 120);
   const client = await clientForEmail(email, name);
   const total = round2(price - discount);
   const fromBalance = useBalance ? balancePart(client, total, methodOk) : 0;
@@ -249,8 +283,8 @@ async function checkout(body, now = new Date()) {
   }
   let gift = { name: null, email: null, recipientClientId: null };
   if (giftEmail) {
-    const recipient = await clientForEmail(giftEmail, String((body.gift && body.gift.name) || '').trim().slice(0, 120));
-    gift = { name: recipient.name || null, email: giftEmail, recipientClientId: recipient._id };
+    const recipient = await clientForEmail(giftEmail, giftExtra.name);
+    gift = { ...giftExtra, email: giftEmail, recipientClientId: recipient._id, deliveredAt: null };
   }
 
   if (promo) {await takePromo(promo.promo);}
@@ -258,7 +292,10 @@ async function checkout(body, now = new Date()) {
   const orderId = new mongoose.Types.ObjectId();
   const history = [{ at: now, who: 'Сайт', text: `Заказ со страницы оплаты pay.chitatel.app/${p.slug}` }];
   if (promo) {history.push({ at: now, who: 'Сайт', text: `Применён промокод ${promo.code} (−${discount} ${cur})` });}
-  if (gift.email) {history.push({ at: now, who: 'Сайт', text: `Подарок для ${gift.email}: доступ получит она` });}
+  if (gift.email) {
+    const when = gift.deliverAt ? `доступ и письмо с сертификатом — ${new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(gift.deliverAt)} (МСК)` : 'доступ и письмо с сертификатом — сразу после оплаты';
+    history.push({ at: now, who: 'Сайт', text: `Подарок для ${gift.name} (${gift.email}): ${when}` });
+  }
   const payments = [];
   if (fromBalance > 0) {
     try {
@@ -491,6 +528,7 @@ module.exports = {
   pricesOf,
   methodsFor,
   publicView,
+  giftDetails,
   pageData,
   quote,
   checkout,
