@@ -75,6 +75,8 @@ const crmOrderSchema = new mongoose.Schema(
     note: { type: String, default: null },
     // Ключ ссылки на оплату pay.chitatel.app/o/<num>?k=… (E3): без него счёт не открыть.
     payToken: { type: String, default: null },
+    // E6: id последнего счёта у провайдера (lava.top) — по нему находим заказ уведомления.
+    extRef: { type: String, default: null, index: true },
     tags: { type: [String], default: [] },
     payments: { type: [paymentSchema], default: [] },
     refund: {

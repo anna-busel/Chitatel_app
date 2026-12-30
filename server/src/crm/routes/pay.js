@@ -23,10 +23,12 @@ const router = express.Router();
 
 const email = z.string().trim().max(254);
 const amount = z.union([z.number(), z.string().max(20)]).optional().nullable();
+const cur = z.enum(['BYN', 'USD', 'RUB', 'EUR', 'GEL']).optional().nullable();
 const quoteSchema = z.object({
   slug: z.string().max(80),
   code: z.string().trim().max(30).optional().nullable(),
   amount,
+  cur,
 }).strict();
 const checkoutSchema = z.object({
   slug: z.string().max(80),
@@ -36,6 +38,7 @@ const checkoutSchema = z.object({
   promoCode: z.string().trim().max(30).optional().nullable(),
   gift: z.object({ email: email.optional().nullable(), name: z.string().max(120).optional().nullable() }).optional().nullable(),
   method: z.string().max(20).optional().nullable(),
+  cur,
   consent: z.boolean().optional(),
   useBalance: z.boolean().optional(),
   balanceToken: z.string().max(2000).optional().nullable(),

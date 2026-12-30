@@ -96,4 +96,23 @@ router.post('/bepaid', async (req, res) => {
   }
 });
 
+/**
+ * POST /api/webhooks/lava — уведомления lava.top об оплате и возврате
+ * (CRM-PLAN E6, 30.12.2026). Подлинность — заголовок X-Api-Key =
+ * LAVA_WEBHOOK_KEY (lava.service.isAuthentic). Чужой запрос → 401; чужой
+ * продукт кабинета и наше разобранное → 200; ошибка базы → 500, lava повторит.
+ */
+router.post('/lava', async (req, res) => {
+  const lava = require('../crm/services/lava.service');
+  try {
+    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {}));
+    const out = await lava.handleWebhook(raw, req.headers);
+    if (out.status !== 200) {return res.status(out.status).json({ success: false });}
+    return success(res, { received: true, result: out.result });
+  } catch (err) {
+    logger.error('lava webhook: ошибка обработки', { message: err.message });
+    return res.status(500).json({ success: false });
+  }
+});
+
 module.exports = router;

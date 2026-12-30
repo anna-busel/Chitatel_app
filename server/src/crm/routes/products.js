@@ -45,6 +45,8 @@ const fields = {
   cat: z.enum(['club', 'content', 'card', 'other']),
   price: money,
   cur: z.enum(['BYN', 'USD', 'RUB', 'GEL', 'EUR']),
+  // E6: цены для lava.top в рублях и долларах (null — нет).
+  altPrices: z.object({ RUB: money.optional(), USD: money.optional() }).strict(),
   active: z.boolean(),
   desc: z.string().max(4000),
   letter: z.string().max(10000),
