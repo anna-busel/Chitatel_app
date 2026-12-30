@@ -10,6 +10,7 @@ const { scheduleMonthlyReports, runMonthlyReports } = require('./jobs/monthly-re
 const { schedulePushJobs } = require('./jobs/push-scheduler');
 const { ensureCrmSettings } = require('./crm/services/settings.service');
 const { scheduleCrmTermExpiry } = require('./crm/jobs/term-expiry');
+const { scheduleCrmGiftDelivery } = require('./crm/jobs/gift-delivery');
 
 const server = http.createServer(app);
 
@@ -68,6 +69,7 @@ const start = async () => {
     );
     // Срок доступа по заказам CRM (B2, 05.11.2026): раз в день.
     scheduleCrmTermExpiry();
+    scheduleCrmGiftDelivery();
 
     server.listen(config.port, () => {
       logger.info(`Server running on port ${config.port} [${config.nodeEnv}]`);
