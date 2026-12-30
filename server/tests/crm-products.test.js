@@ -87,6 +87,12 @@ describe('нормализация формы', () => {
     expect(() => svc.normalizeInput({ slug: '-x' }, ctx)).toThrow('Адрес страницы');
   });
 
+  test('цены в рублях и долларах (E6): копейки округляются, пусто — нет цены, ноль — ошибка', () => {
+    expect(svc.normalizeInput({ altPrices: { RUB: 2800.004, USD: null } }, ctx).altPrices).toEqual({ RUB: 2800, USD: null });
+    expect(svc.normalizeInput({ altPrices: {} }, ctx).altPrices).toEqual({ RUB: null, USD: null });
+    expect(() => svc.normalizeInput({ altPrices: { USD: 0 } }, ctx)).toThrow('Цена в USD');
+  });
+
   test('разбор должен быть в приложении; пакет — существовать', () => {
     expect(svc.normalizeInput({ grant: { type: 'book', bookSlugs: ['igrok', 'igrok'] } }, ctx).grant.bookSlugs).toEqual(['igrok']);
     expect(() => svc.normalizeInput({ grant: { type: 'book', bookSlugs: ['net'] } }, ctx)).toThrow('Нет в приложении');

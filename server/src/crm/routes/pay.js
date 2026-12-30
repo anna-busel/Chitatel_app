@@ -36,7 +36,16 @@ const checkoutSchema = z.object({
   name: z.string().max(120).optional(),
   amount,
   promoCode: z.string().trim().max(30).optional().nullable(),
-  gift: z.object({ email: email.optional().nullable(), name: z.string().max(120).optional().nullable() }).optional().nullable(),
+  gift: z.object({
+    email: email.optional().nullable(),
+    name: z.string().max(120).optional().nullable(),
+    // E10: сертификат и дата доставки.
+    from: z.enum(['friend', 'sister', 'mom']).optional().nullable(),
+    fromName: z.string().max(120).optional().nullable(),
+    wish: z.string().max(400).optional().nullable(),
+    design: z.number().int().min(1).max(8).optional().nullable(),
+    deliverAt: z.string().max(40).optional().nullable(),
+  }).optional().nullable(),
   method: z.string().max(20).optional().nullable(),
   cur,
   consent: z.boolean().optional(),
