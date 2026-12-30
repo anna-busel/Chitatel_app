@@ -259,6 +259,22 @@
   load.then(function (d) {
     state.data = d;
     if (inv) {
+      // E4 (30.12): bePaid возвращает на счёт с ?status=successful, а
+      // уведомление об оплате может прийти на пару секунд позже.
+      if (d.state === 'open' && new URLSearchParams(location.search).get('status') === 'successful') {
+        legal(d.legal);
+        fatal('Оплата прошла, проверяем её. Доступ откроется в течение минуты, письмо придёт на почту.');
+        let tries = 0;
+        const poll = function () {
+          tries += 1;
+          api('/api/pay/o/' + inv[1] + '?k=' + encodeURIComponent(key)).then(function (n) {
+            if (n.state === 'paid') { fatal('Счёт оплачен. Спасибо! Доступ открыт, письмо придёт на почту.'); return; }
+            if (tries < 20) { setTimeout(poll, 3000); }
+          }).catch(function () { if (tries < 20) { setTimeout(poll, 3000); } });
+        };
+        setTimeout(poll, 2000);
+        return;
+      }
       if (d.state !== 'open') { legal(d.legal); fatal(d.state === 'paid' ? 'Этот счёт уже оплачен. Спасибо!' : 'Этот счёт закрыт. Напишите менеджеру, если нужен новый.'); return; }
       d.inApp = Boolean(d.grant);
       d.name = d.name + ' · счёт №' + d.num;
