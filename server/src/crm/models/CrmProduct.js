@@ -15,6 +15,12 @@ const crmProductSchema = new mongoose.Schema(
     cat: { type: String, enum: ['club', 'content', 'card', 'other'], required: true },
     price: { type: Number, default: null },
     cur: { type: String, enum: CURRENCIES, default: 'BYN' },
+    // E6 (30.12.2026): цены для оплаты через lava.top, как на сайте Анны
+    // («100 BYN / 34 доллара / 2800 руб») — фиксированные, без курса. null — нет.
+    altPrices: {
+      RUB: { type: Number, default: null },
+      USD: { type: Number, default: null },
+    },
     active: { type: Boolean, default: true },
     // «Что входит».
     desc: { type: String, default: '' },

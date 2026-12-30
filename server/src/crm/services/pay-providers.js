@@ -2,7 +2,10 @@
  * Способы оплаты на странице (CRM-PLAN E3 → E4 bePaid, E6 lava.top, E7 перевод).
  *
  * Здесь только реестр: какие способы подключены и как начать оплату.
- * bePaid (E4) подключён 30.12 (bepaid.service.js); lava — ждёт E6. Перевод на карту (E7) доступен, когда
+ * bePaid (E4) подключён 30.12 (bepaid.service.js), lava (E6) — 30.12 (lava.service.js).
+ * У способа curs — валюты, в которых он берёт оплату: bePaid — BYN/USD/EUR,
+ * lava — RUB/USD/EUR; у перевода curs нет — любая валюта (реквизиты подбирает
+ * cardsForCurrency). Перевод на карту (E7) доступен, когда
  * в «Настройки → Переводы на карту» есть хотя бы одна включённая карта с
  * реквизитами.
  *
@@ -17,6 +20,7 @@ const logger = require('../../config/logger');
 const { getCrmSettings, activeCards, cardsForCurrency } = require('./settings.service');
 const crmMail = require('./crm-mail.service');
 const bepaid = require('./bepaid.service');
+const lava = require('./lava.service');
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const MANAGER_URL = 'https://t.me/manager_bookclub';
@@ -60,15 +64,18 @@ const METHODS = {
   bepaid: {
     label: 'Банковская карта',
     via: 'Visa, Mastercard, Белкарт · оплата на странице bePaid',
+    curs: () => bepaid.CURRENCIES,
     configured: () => bepaid.configured(),
     // E4 (30.12): счёт в bePaid на остаток заказа, клиентка уходит на их страницу.
     start: (order, ctx) => bepaid.createCheckout(order, ctx),
   },
   lava: {
-    label: 'Карта, оплата в рублях',
-    via: 'lava.top',
-    configured: () => Boolean(process.env.LAVA_API_KEY),
-    start: null,
+    label: 'Российская или иностранная карта',
+    via: 'Карты РФ, СБП, карты других стран, PayPal · оплата в рублях или долларах на странице lava.top',
+    curs: () => lava.CURRENCIES,
+    configured: () => lava.configured(),
+    // E6 (30.12): счёт в lava на остаток заказа в его валюте (RUB/USD/EUR).
+    start: (order, ctx) => lava.createInvoice(order, ctx),
   },
   transfer: {
     label: 'Перевод на карту',
@@ -86,14 +93,22 @@ function lazySettings() {
   };
 }
 
-/** Способы, которыми можно платить прямо сейчас: [{ id, label, via }]. */
-async function availableMethods() {
+/**
+ * Способы, которыми можно платить прямо сейчас: [{ id, label, via, curs }].
+ * curs (валюта или список) — оставить только способы, которые берут хотя бы одну из них.
+ */
+async function availableMethods(curs = null) {
   const getSettings = lazySettings();
+  const want = curs ? [].concat(curs) : null;
   const out = [];
   for (const [id, m] of Object.entries(METHODS)) {
     if (typeof m.start !== 'function') {continue;}
     // eslint-disable-next-line no-await-in-loop
-    if (await m.configured(getSettings)) {out.push({ id, label: m.label, via: m.via });}
+    if (!(await m.configured(getSettings))) {continue;}
+    // eslint-disable-next-line no-await-in-loop
+    const mc = m.curs ? await m.curs(getSettings) : [];
+    if (want && m.curs && !mc.some((c) => want.includes(c))) {continue;}
+    out.push({ id, label: m.label, via: m.via, curs: m.curs ? mc : null });
   }
   return out;
 }
