@@ -36,6 +36,13 @@ const { mskDayEnd, mskYmd } = require('../../utils/msk');
  * «Оплачен» и доступ открыт; не хватает — с баланса списывается всё, что
  * есть, остаток — выбранным способом (карта/перевод). Только BYN; пополнение
  * баланса и клубную карту с баланса не оплатить.
+ *
+ * E6 (30.12.2026): цены как на сайте Анны — у продукта кроме цены в его
+ * валюте фиксированные цены в RUB и USD (altPrices) для lava.top. У каждого
+ * способа на странице — варианты оплаты prices [{ cur, price }]: bePaid и
+ * перевод — цена продукта, lava — цена в валюте продукта, если lava её берёт,
+ * и altPrices. Клиентка выбирает способ и валюту (body.cur); заказ создаётся
+ * в выбранной валюте. Промокод суммой — только в валюте продукта.
  */
 
 const bad = (message, status = 400) => new AppError('VALIDATION_ERROR', message, status);
@@ -72,6 +79,35 @@ async function loadOnSale(slug) {
   return p;
 }
 
+/** Цены продукта, которыми можно платить: { BYN: 140, RUB: 2800, USD: 34 }. */
+function pricesOf(p) {
+  const out = {};
+  if (isTopup(p)) {return out;}
+  if (sellable(p)) {out[p.cur || 'BYN'] = round2(p.price);}
+  const a = p.altPrices || {};
+  ['RUB', 'USD'].forEach((c) => {
+    if (a[c] > 0 && out[c] === undefined) {out[c] = round2(a[c]);}
+  });
+  return out;
+}
+
+/**
+ * Способы для страницы продукта: у каждого prices [{ cur, price }] — в каких
+ * валютах им можно заплатить. lava — только альтернативные цены и валюта
+ * продукта, если lava её берёт; остальные — цена продукта.
+ */
+function methodsFor(p, methods) {
+  const base = isTopup(p) ? 'BYN' : p.cur || 'BYN';
+  const all = pricesOf(p);
+  return methods.map((m) => {
+    let curs;
+    if (m.id === 'lava') {curs = Object.keys(all).filter((c) => (m.curs || []).includes(c));}
+    else {curs = [base].filter((c) => !m.curs || m.curs.includes(c));}
+    const prices = curs.map((c) => ({ cur: c, price: all[c] !== undefined ? all[c] : null }));
+    return { id: m.id, label: m.label, via: m.via, prices };
+  }).filter((m) => m.prices.length > 0);
+}
+
 /** То, что видит клиентка. Никаких ID сторов, писем и внутренних заметок. */
 function publicView(p, ctx, methods = []) {
   return {
@@ -86,7 +122,7 @@ function publicView(p, ctx, methods = []) {
     giftAllowed: (p.grant || {}).type !== 'deposit',
     inApp: !['none', 'tier2', 'deposit'].includes((p.grant || {}).type),
     balanceAllowed: balanceAllowed(p, isTopup(p) ? 'BYN' : p.cur),
-    methods,
+    methods: methodsFor(p, methods),
     legal: LEGAL,
   };
 }
@@ -97,23 +133,40 @@ async function pageData(slug) {
   return publicView(p, ctx, await providers.availableMethods());
 }
 
-function priceFor(p, amount) {
+/** Цена заказа: в валюте продукта или (E6) в выбранной валюте из altPrices. */
+function priceFor(p, amount, wantCur = null) {
   if (isTopup(p)) {
+    if (wantCur && wantCur !== 'BYN') {throw bad('Пополнение баланса — только в BYN');}
     const a = round2(amount);
     if (!(a >= TOPUP_MIN && a <= TOPUP_MAX)) {throw bad(`Сумма пополнения — от ${TOPUP_MIN} до ${TOPUP_MAX} BYN`);}
     return { price: a, cur: 'BYN' };
   }
+  const base = p.cur || 'BYN';
+  if (wantCur && wantCur !== base) {
+    const alt = pricesOf(p)[wantCur];
+    if (!(alt > 0)) {throw bad(`Цены в ${wantCur} у этого продукта нет`);}
+    return { price: alt, cur: wantCur };
+  }
   if (!sellable(p)) {throw bad('Стоимость по договорённости — напишите менеджеру');}
-  return { price: round2(p.price), cur: p.cur || 'BYN' };
+  return { price: round2(p.price), cur: base };
 }
 
-/** POST /api/pay/quote { slug, code, amount } → { price, discount, total, cur, code } */
-async function quote({ slug, code, amount }) {
+/** Промокод суммой задан в валюте продукта — в другой валюте не действует. */
+async function promoFor(code, p, price, cur) {
+  const r = await checkPromo(code, p, price);
+  if (r.promo.type !== '%' && cur !== (p.cur || 'BYN')) {
+    throw bad(`Этот промокод действует при оплате в ${p.cur || 'BYN'}`);
+  }
+  return r;
+}
+
+/** POST /api/pay/quote { slug, code, amount, cur } → { price, discount, total, cur, code } */
+async function quote({ slug, code, amount, cur: wantCur }) {
   const p = await loadOnSale(slug);
-  const { price, cur } = priceFor(p, amount);
+  const { price, cur } = priceFor(p, amount, wantCur || null);
   if (!code) {return { price, discount: 0, total: price, cur, code: null };}
   if (isTopup(p)) {throw bad('Промокод не действует на пополнение баланса');}
-  const r = await checkPromo(code, p, price);
+  const r = await promoFor(code, p, price, cur);
   return { price, discount: r.discount, total: round2(price - r.discount), cur, code: r.code };
 }
 
@@ -156,10 +209,14 @@ async function checkout(body, now = new Date()) {
   const email = normEmail(body.email);
   if (!EMAIL_RX.test(email)) {throw bad('Проверьте почту');}
   const method = String(body.method || '');
-  const methodOk = (await providers.availableMethods()).some((m) => m.id === method);
   const useBalance = Boolean(body.useBalance);
-  if (!methodOk && !useBalance) {throw bad(NO_METHOD);}
-  const { price, cur } = priceFor(p, body.amount);
+  const { price, cur } = priceFor(p, body.amount, body.cur || null);
+  const methodOk = methodsFor(p, await providers.availableMethods())
+    .some((m) => m.id === method && m.prices.some((x) => x.cur === cur));
+  if (!methodOk && !useBalance) {
+    throw bad(method && (await providers.availableMethods()).some((m) => m.id === method)
+      ? `Этим способом нельзя оплатить в ${cur}, выберите другой` : NO_METHOD);
+  }
   if (useBalance) {
     if (!balanceAllowed(p, cur)) {throw bad(isDeposit(p) ? 'Пополнение баланса нельзя оплатить с баланса' : 'С баланса можно оплатить только в BYN');}
     if (balanceAuth.emailFromToken(body.balanceToken) !== email) {throw bad(CODE_AGAIN);}
@@ -168,7 +225,7 @@ async function checkout(body, now = new Date()) {
   let promo = null;
   if (body.promoCode) {
     if (isTopup(p)) {throw bad('Промокод не действует на пополнение баланса');}
-    promo = await checkPromo(body.promoCode, p, price);
+    promo = await promoFor(body.promoCode, p, price, cur);
   }
   const discount = promo ? promo.discount : 0;
   if (!(price - discount > 0)) {throw bad('Сумма к оплате должна быть больше нуля');}
@@ -374,7 +431,9 @@ async function invoiceData(num, key) {
     state,
     deadline: order.deadline,
     balanceAllowed: balanceAllowed(p, order.cur),
-    methods: state === 'open' ? await providers.availableMethods() : [],
+    methods: state === 'open'
+      ? (await providers.availableMethods(order.cur)).map((m) => ({ id: m.id, label: m.label, via: m.via, prices: [{ cur: order.cur, price: left }] }))
+      : [],
     legal: LEGAL,
   };
 }
@@ -383,7 +442,7 @@ async function invoiceData(num, key) {
 async function payInvoice(num, { k, method, useBalance, balanceToken }, now = new Date()) {
   const order = await loadInvoice(num, k);
   if (!PAYABLE.includes(order.status)) {throw bad('Этот счёт уже оплачен или закрыт', 409);}
-  const methodOk = (await providers.availableMethods()).some((m) => m.id === method);
+  const methodOk = (await providers.availableMethods(order.cur)).some((m) => m.id === method);
   if (!methodOk && !useBalance) {throw bad(NO_METHOD);}
   const p = order.productId ? await CrmProduct.findById(order.productId).lean() : null;
   const client = await CrmClient.findById(order.clientId);
@@ -429,6 +488,8 @@ module.exports = {
   TOPUP_MIN,
   isTopup,
   sellable,
+  pricesOf,
+  methodsFor,
   publicView,
   pageData,
   quote,
