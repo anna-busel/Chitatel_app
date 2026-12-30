@@ -76,6 +76,7 @@ describe('createInvoice', () => {
     // Второй счёт — оффер из памяти, без запроса продуктов.
     await lava.createInvoice(order, { left: 100, client: { primaryEmail: 'r@mail.ru' } }, fetchMock);
     expect(fetchMock.mock.calls.filter(([u]) => u.includes('/products')).length).toBe(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://gate.lava.top/api/v2/products?feedVisibility=ALL');
   });
 
   test('LAVA_OFFER_ID задан — продукты не запрашиваются', async () => {

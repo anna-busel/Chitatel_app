@@ -59,14 +59,18 @@ const invoiceUrl = (order) => `${PAY_BASE}/o/${order.num}?k=${order.payToken}`;
 
 let offerCache = null;
 
-/** Оффер продукта LAVA_PRODUCT_ID: GET /api/v2/products, items[].data.offers[0].id. */
+/**
+ * Оффер продукта LAVA_PRODUCT_ID: GET /api/v2/products?feedVisibility=ALL, items[].offers[0].id.
+ * 30.12: без feedVisibility=ALL lava не отдаёт скрытые продукты, а наш (цена по запросу
+ * через API) скрыт с витрины всегда.
+ */
 async function resolveOfferId(fetchImpl = global.fetch) {
   const e = env();
   if (e.offerId) {return e.offerId;}
   if (offerCache && offerCache.productId === e.productId) {return offerCache.offerId;}
   let before = null;
   for (let page = 0; page < 10; page += 1) {
-    const q = before ? `?beforeCreatedAt=${encodeURIComponent(before)}` : '';
+    const q = `?feedVisibility=ALL${before ? `&beforeCreatedAt=${encodeURIComponent(before)}` : ''}`;
     // eslint-disable-next-line no-await-in-loop
     const res = await fetchImpl(`${GATE}/api/v2/products${q}`, { headers: { 'X-Api-Key': e.apiKey, Accept: 'application/json' } });
     // eslint-disable-next-line no-await-in-loop
