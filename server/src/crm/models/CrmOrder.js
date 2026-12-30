@@ -71,6 +71,17 @@ const crmOrderSchema = new mongoose.Schema(
       name: { type: String, default: null },
       email: { type: String, default: null, lowercase: true, trim: true },
       recipientClientId: { type: ObjectId, ref: 'CrmClient', default: null },
+      // E10 (30.12.2026): сертификат. from — кто дарит («Твоя подруга / сестра /
+      // мама»), fromName — имя дарительницы, wish — пожелание, design — номер
+      // шаблона 1–8 (5–8 новогодние). deliverAt — когда открыть доступ и
+      // отправить письмо получательнице (null — сразу после оплаты);
+      // deliveredAt — когда это сделано.
+      from: { type: String, enum: ['friend', 'sister', 'mom', null], default: null },
+      fromName: { type: String, default: null, trim: true },
+      wish: { type: String, default: null },
+      design: { type: Number, default: null },
+      deliverAt: { type: Date, default: null },
+      deliveredAt: { type: Date, default: null },
     },
     note: { type: String, default: null },
     // Ключ ссылки на оплату pay.chitatel.app/o/<num>?k=… (E3): без него счёт не открыть.
@@ -138,5 +149,7 @@ crmOrderSchema.index({ 'payments.extId': 1 }, { sparse: true });
 crmOrderSchema.index({ 'gift.recipientClientId': 1 }, { sparse: true });
 // Подарки по почте получательницы — ищутся при входе в приложение (B5, 05.11.2026).
 crmOrderSchema.index({ 'gift.email': 1 }, { sparse: true });
+// E10: подарки, которые ждут даты доставки (crm/jobs/gift-delivery.js).
+crmOrderSchema.index({ 'gift.deliverAt': 1, 'gift.deliveredAt': 1 }, { sparse: true });
 
 module.exports = mongoose.model('CrmOrder', crmOrderSchema);
