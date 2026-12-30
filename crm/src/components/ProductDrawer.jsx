@@ -26,7 +26,7 @@ const MON = ['январь', 'февраль', 'март', 'апрель', 'ма
 const parseNum = (v) => parseFloat(String(v || '').replace(/\s/g, '').replace(',', '.'));
 
 const EMPTY = {
-  name: '', slug: '', cat: 'content', price: '', cur: 'BYN', desc: '', letter: '', tgLink: '', ask: '',
+  name: '', slug: '', cat: 'content', price: '', cur: 'BYN', priceRub: '', priceUsd: '', desc: '', letter: '', tgLink: '', ask: '',
   grant: { type: 'book', months: [], bookSlugs: [], packageSlug: '', deposit: '' },
   term: { mode: 'forever', date: '', n: '3' },
   accessOnFirstPayment: false, materialsForever: false, chatForever: false, tier2: false, sellSeparately: false,
@@ -37,6 +37,8 @@ const toForm = (c) => ({
   ...EMPTY,
   ...c,
   price: c.price === null || c.price === undefined ? '' : String(c.price).replace('.', ','),
+  priceRub: c.altPrices && c.altPrices.RUB ? String(c.altPrices.RUB).replace('.', ',') : '',
+  priceUsd: c.altPrices && c.altPrices.USD ? String(c.altPrices.USD).replace('.', ',') : '',
   tgLink: c.tgLink || '',
   grant: {
     type: c.grant.type,
@@ -65,6 +67,10 @@ function toBody(f) {
   if (f.term.mode === 'months') term.n = parseInt(f.term.n, 10) || null;
   return {
     name: f.name.trim(), slug: f.slug.trim(), cat: f.cat, price, cur: f.cur,
+    altPrices: {
+      RUB: String(f.priceRub).trim() === '' ? null : parseNum(f.priceRub),
+      USD: String(f.priceUsd).trim() === '' ? null : parseNum(f.priceUsd),
+    },
     desc: f.desc, letter: f.letter, tgLink: f.tgLink.trim() || null, ask: f.ask.trim(),
     grant, term,
     accessOnFirstPayment: f.accessOnFirstPayment, materialsForever: f.materialsForever,
@@ -149,6 +155,8 @@ export default function ProductDrawer({ id, meta, onClose, onChanged }) {
     if (!f.name.trim()) { setError('Укажите название'); return; }
     if (!f.slug.trim()) { setError('Укажите адрес страницы'); return; }
     if (String(f.price).trim() !== '' && !(parseNum(f.price) >= 0)) { setError('Цена: число или пусто («по договорённости»)'); return; }
+    const badAlt = [['priceRub', 'в рублях'], ['priceUsd', 'в долларах']].find(([k]) => String(f[k]).trim() !== '' && !(parseNum(f[k]) > 0));
+    if (badAlt) { setError(`Цена ${badAlt[1]}: число больше нуля или пусто`); return; }
     setBusy(true);
     setError('');
     try {
@@ -216,7 +224,13 @@ export default function ProductDrawer({ id, meta, onClose, onChanged }) {
                   {((meta && meta.currencies) || ['BYN']).map((c) => <option key={c} value={c}>{c}</option>)}
                 </select></div>
             </div>
-            <span className="small muted">Пустая цена — «по договорённости»: сумму вводит менеджер в заказе, на странице оплаты — клиентка (пополнение баланса).</span>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div><label className="lbl" htmlFor="pd-rub">Цена в рублях РФ, ₽</label>
+                <input id="pd-rub" className="inp" inputMode="decimal" placeholder="нет" value={f.priceRub} disabled={dis} onChange={(e) => set('priceRub')(e.target.value)} /></div>
+              <div><label className="lbl" htmlFor="pd-usd">Цена в долларах, $</label>
+                <input id="pd-usd" className="inp" inputMode="decimal" placeholder="нет" value={f.priceUsd} disabled={dis} onChange={(e) => set('priceUsd')(e.target.value)} /></div>
+            </div>
+            <span className="small muted">Пустая цена — «по договорённости»: сумму вводит менеджер в заказе, на странице оплаты — клиентка (пополнение баланса). Цены в рублях и долларах — для оплаты через lava.top (карты РФ, СБП, карты других стран), как на сайте: «100 BYN / 34 доллара / 2800 руб». Пусто — этой валюты на странице нет.</span>
           </section>
 
           <section className="sec">
