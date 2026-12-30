@@ -4,9 +4,12 @@ import { useToast } from './Toast';
 import { useAuth } from '../auth/AuthContext';
 import {
   addOrderComment, addOrderPayment, applyOrderPromo, confirmOrderPayment, deleteOrderPayment, fakeOrder, getOrder,
-  orderMeta, orderPayLink, patchOrder, refundOrder, resendPaidLetter, restoreOrder, sendOrderPayLink,
+  orderMeta, orderPayLink, patchOrder, refundOrder, resendGift, resendPaidLetter, restoreOrder, sendOrderPayLink, setGiftDate,
 } from '../api/crm';
 import { fmtD, isoDay, money, orderStatus, pill } from '../utils';
+
+const GIFT_FROM = { friend: 'Твоя подруга', sister: 'Твоя сестра', mom: 'Твоя мама' };
+const fmtDT = (d) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(new Date(d));
 
 /**
  * Карточка заказа — шторка (CRM-PLAN D5), как DO в прототипе
@@ -340,6 +343,23 @@ export default function OrderDrawer({ id, onClose, onChanged, onOpenClient }) {
       toast(errText(err));
     }
   };
+  // E10: подарок с сертификатом — дата доставки и повторная отправка.
+  const [giftDate, setGiftDateInput] = useState('');
+  const giftWaiting = Boolean(o && o.giftInfo && o.giftInfo.deliverAt && !o.giftInfo.deliveredAt);
+  const doGiftDate = async (when) => {
+    const iso = when === 'now' ? null : (giftDate ? new Date(giftDate).toISOString() : null);
+    if (when !== 'now' && !iso) { toast('Выберите день и время доставки'); return; }
+    const next = await act(() => setGiftDate(o.id, iso));
+    if (next) toast(when === 'now' ? 'Подарок доставлен: доступ открыт, письмо получательнице отправлено.' : 'Дата доставки изменена.');
+  };
+  const doGiftResend = async (to) => {
+    try {
+      const r = await resendGift(o.id, to);
+      toast(r.mail.text);
+    } catch (err) {
+      toast(errText(err));
+    }
+  };
   const doRestore = async () => {
     const next = await act(() => restoreOrder(o.id));
     if (next) toast(`Заказ #${next.num} возвращён в работу.`);
@@ -434,6 +454,37 @@ export default function OrderDrawer({ id, onClose, onChanged, onOpenClient }) {
                     {o.giftInfo.name ? `${o.giftInfo.name} · ` : ''}{o.giftInfo.email || '—'}
                     <span className="small muted"> · доступ получит она{o.giftInfo.linked ? '' : ', когда войдёт в приложение под этой почтой'}</span>
                   </span>
+                  {o.giftInfo.certificate && (
+                    <>
+                      <span className="muted">Сертификат</span>
+                      <span>
+                        {GIFT_FROM[o.giftInfo.from] || 'Твоя подруга'} {o.giftInfo.fromName || ''} · дизайн {o.giftInfo.design}
+                        {o.giftInfo.wish ? <span className="small muted"> · «{o.giftInfo.wish}»</span> : null}
+                      </span>
+                      <span className="muted">Доставка</span>
+                      <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                        {o.giftInfo.deliveredAt
+                          ? <>Доставлен {fmtDT(o.giftInfo.deliveredAt)}</>
+                          : o.giftInfo.deliverAt ? <>{fmtDT(o.giftInfo.deliverAt)} (по Москве)</> : 'сразу после оплаты'}
+                        {giftWaiting && canOrders && (
+                          <>
+                            <input className="inp" type="datetime-local" aria-label="Новая дата доставки" style={{ maxWidth: 220 }} value={giftDate} onChange={(e) => setGiftDateInput(e.target.value)} />
+                            <button className="btn-s" type="button" disabled={busy} onClick={() => doGiftDate('date')}>Изменить дату</button>
+                            <button className="btn-s" type="button" disabled={busy} onClick={() => doGiftDate('now')}>Доставить сейчас</button>
+                          </>
+                        )}
+                      </span>
+                      {canOrders && ['paid', 'free', 'partial'].includes(o.status) && (
+                        <>
+                          <span className="muted">Отправить повторно</span>
+                          <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                            <button className="btn-s" type="button" onClick={() => doGiftResend('giver')}>Сертификат дарительнице</button>
+                            {!giftWaiting && <button className="btn-s" type="button" onClick={() => doGiftResend('recipient')}>Письмо получательнице</button>}
+                          </span>
+                        </>
+                      )}
+                    </>
+                  )}
                 </>
               )}
               <span className="muted">Оплата</span><span>{o.sourceLabel}</span>
