@@ -129,6 +129,9 @@ export const orderPayLink = (id) => api(`/api/crm/orders/${id}/pay-link`, { meth
 export const sendOrderPayLink = (id) => api(`/api/crm/orders/${id}/pay-link/send`, { method: 'POST', body: {} });
 /** → { mail: { status, text } } */
 export const resendPaidLetter = (id) => api(`/api/crm/orders/${id}/paid-letter`, { method: 'POST', body: {} });
+// E10: подарок с сертификатом.
+export const setGiftDate = (id, deliverAt) => api(`/api/crm/orders/${id}/gift`, { method: 'PATCH', body: { deliverAt } });
+export const resendGift = (id, to) => api(`/api/crm/orders/${id}/gift/resend`, { method: 'POST', body: { to } });
 
 // --- настройки: переводы на карту (E7), курсы валют (E8) --------------------
 

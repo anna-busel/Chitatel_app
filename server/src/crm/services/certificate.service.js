@@ -63,13 +63,32 @@ const plural = (n, one, few, many) => {
   return many;
 };
 
-/** «на ближайший месяц» + «этот месяц будет …» по тому, что открывает продукт. */
+// Сезон по первому месяцу: декабрь — зимний, март — весенний и т.д.
+const SEASON_BY_START = { 12: 'зимний', 3: 'весенний', 6: 'летний', 9: 'осенний' };
+
+/** Три месяца подряд, начиная с первого месяца сезона, → «зимний» и т.п. */
+function seasonOf(months) {
+  const ms = (months || []).map((k) => String(k).split('-').map(Number)).filter((x) => x.length === 2 && x[0] && x[1]);
+  if (ms.length !== 3) {return null;}
+  const idx = ms.map(([y, m]) => y * 12 + (m - 1));
+  if (idx[1] !== idx[0] + 1 || idx[2] !== idx[1] + 1) {return null;}
+  return SEASON_BY_START[ms[0][1]] || null;
+}
+
+/**
+ * «на ближайший месяц» + «этот месяц будет …» по тому, что открывает продукт.
+ * Сезон (Гульнара 30.12): «на ближайшие три месяца» и «этот зимний сезон будет …».
+ */
 function periodOf(product) {
   const g = (product && product.grant) || {};
   if (g.type === 'year') {
     return { on: 'на целый год', will: 'этот год будет действительно полезным и интересным' };
   }
   const n = g.type === 'months' ? (g.months || []).length : 1;
+  const season = g.type === 'months' ? seasonOf(g.months) : null;
+  if (season) {
+    return { on: 'на ближайшие три месяца', will: `этот ${season} сезон будет действительно полезным и интересным` };
+  }
   if (n > 1) {
     return {
       on: `на ${n} ${plural(n, 'месяц', 'месяца', 'месяцев')} в клубе`,

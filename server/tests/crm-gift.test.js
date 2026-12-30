@@ -22,8 +22,11 @@ describe('сертификат', () => {
 
   test('срок в тексте по тому, что открывает продукт', () => {
     expect(cert.periodOf({ grant: { type: 'month' } }).on).toBe('на ближайший месяц');
-    expect(cert.periodOf({ grant: { type: 'months', months: ['2026-12', '2027-1', '2027-2'] } }).on).toBe('на 3 месяца в клубе');
-    expect(cert.periodOf({ grant: { type: 'months', months: ['2026-12', '2027-1', '2027-2'] } }).will).toMatch('эти месяцы будут');
+    expect(cert.periodOf({ grant: { type: 'months', months: ['2026-12', '2027-1', '2027-2'] } })).toEqual({
+      on: 'на ближайшие три месяца', will: 'этот зимний сезон будет действительно полезным и интересным' });
+    expect(cert.periodOf({ grant: { type: 'months', months: ['2027-3', '2027-4', '2027-5'] } }).will).toMatch('этот весенний сезон');
+    expect(cert.periodOf({ grant: { type: 'months', months: ['2027-1', '2027-2'] } }).on).toBe('на 2 месяца в клубе');
+    expect(cert.periodOf({ grant: { type: 'months', months: ['2027-1', '2027-2', '2027-3'] } }).will).toMatch('эти месяцы будут');
     expect(cert.periodOf({ grant: { type: 'year' } }).on).toBe('на целый год');
   });
 
