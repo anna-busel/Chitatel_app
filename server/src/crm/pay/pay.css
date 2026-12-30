@@ -40,3 +40,11 @@ footer p{margin:4px 0}
 #balOk p{margin:0 0 8px}
 .requisites{background:#F7F5F2;border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:6px}
 .req-text{white-space:pre-line;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;user-select:all;word-break:break-word}
+.gift{display:flex;flex-direction:column;gap:12px;margin-top:10px}
+.gift .row .field{flex:1;min-width:0}
+select,textarea{font:inherit;font-size:16px;border:1px solid #C9CED8;border-radius:10px;padding:11px 12px;background:#fff;color:var(--text);width:100%}
+textarea{resize:vertical}
+.designs{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.design{border:2px solid transparent;border-radius:8px;padding:0;background:none;cursor:pointer;line-height:0}
+.design img{width:100%;height:auto;border-radius:6px}
+.design[aria-pressed="true"]{border-color:var(--accent)}

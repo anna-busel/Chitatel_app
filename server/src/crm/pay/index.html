@@ -69,10 +69,45 @@
 
     <div id="giftBox">
       <label class="check"><input id="gift" type="checkbox"><span>Это подарок</span></label>
-      <div id="giftFields" class="field hidden">
-        <label for="giftEmail">Почта получательницы</label>
-        <input id="giftEmail" type="email" autocomplete="off">
-        <span class="small muted">Доступ получит она, под этой почтой.</span>
+      <div id="giftFields" class="gift hidden">
+        <div class="field">
+          <label for="giftName">Имя получательницы</label>
+          <input id="giftName" autocomplete="off" maxlength="60" placeholder="будет на сертификате">
+        </div>
+        <div class="field">
+          <label for="giftEmail">Почта получательницы</label>
+          <input id="giftEmail" type="email" autocomplete="off">
+          <span class="small muted">Доступ получит она, под этой почтой. На неё придёт сертификат и инструкция для входа в приложение.</span>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label for="giftFrom">Кто дарит</label>
+            <select id="giftFrom">
+              <option value="friend">Твоя подруга</option>
+              <option value="sister">Твоя сестра</option>
+              <option value="mom">Твоя мама</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="giftFromName">Ваше имя</label>
+            <input id="giftFromName" autocomplete="off" maxlength="60">
+          </div>
+        </div>
+        <div class="field">
+          <label for="giftWish">Пожелание (необязательно)</label>
+          <textarea id="giftWish" rows="2" maxlength="200" placeholder="Добавим в письмо вместе с сертификатом"></textarea>
+        </div>
+        <div class="field">
+          <span class="lbl">Когда вручить</span>
+          <label class="check"><input type="radio" name="giftWhen" value="now" checked><span>Сразу после оплаты</span></label>
+          <label class="check"><input type="radio" name="giftWhen" value="date"><span>В выбранный день</span></label>
+          <input id="giftDate" type="datetime-local" class="hidden">
+          <span class="small muted">В этот день ей придёт письмо с сертификатом и откроется доступ. Вам сертификат придёт сразу после оплаты.</span>
+        </div>
+        <div class="field">
+          <span class="lbl">Дизайн сертификата</span>
+          <div id="giftDesigns" class="designs"></div>
+        </div>
       </div>
     </div>
 
