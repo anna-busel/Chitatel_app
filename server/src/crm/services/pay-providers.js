@@ -2,7 +2,7 @@
  * Способы оплаты на странице (CRM-PLAN E3 → E4 bePaid, E6 lava.top, E7 перевод).
  *
  * Здесь только реестр: какие способы подключены и как начать оплату.
- * bePaid и lava — ждут ключей (E4, E6). Перевод на карту (E7) доступен, когда
+ * bePaid (E4) подключён 30.12 (bepaid.service.js); lava — ждёт E6. Перевод на карту (E7) доступен, когда
  * в «Настройки → Переводы на карту» есть хотя бы одна включённая карта с
  * реквизитами.
  *
@@ -16,6 +16,7 @@ const { AppError } = require('../../middleware/error');
 const logger = require('../../config/logger');
 const { getCrmSettings, activeCards, cardsForCurrency } = require('./settings.service');
 const crmMail = require('./crm-mail.service');
+const bepaid = require('./bepaid.service');
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const MANAGER_URL = 'https://t.me/manager_bookclub';
@@ -58,9 +59,10 @@ async function startTransfer(order, ctx = {}) {
 const METHODS = {
   bepaid: {
     label: 'Банковская карта',
-    via: 'Карты Беларуси и России · bePaid',
-    configured: () => Boolean(process.env.BEPAID_SHOP_ID && process.env.BEPAID_SECRET_KEY),
-    start: null,
+    via: 'Visa, Mastercard, Белкарт · оплата на странице bePaid',
+    configured: () => bepaid.configured(),
+    // E4 (30.12): счёт в bePaid на остаток заказа, клиентка уходит на их страницу.
+    start: (order, ctx) => bepaid.createCheckout(order, ctx),
   },
   lava: {
     label: 'Карта, оплата в рублях',

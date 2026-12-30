@@ -77,4 +77,23 @@ router.post('/google', async (req, res) => {
   return success(res, { received: true });
 });
 
+/**
+ * POST /api/webhooks/bepaid — уведомления bePaid об оплате и возврате
+ * (CRM-PLAN E4, 30.12.2026). Подлинность — Basic shop_id:secret_key
+ * (bepaid.service.isAuthentic). Чужой запрос → 401; наше и разобранное →
+ * 200; ошибка базы → 500, чтобы bePaid повторил.
+ */
+router.post('/bepaid', async (req, res) => {
+  const bepaid = require('../crm/services/bepaid.service');
+  try {
+    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {}));
+    const out = await bepaid.handleNotification(raw, req.headers);
+    if (out.status !== 200) {return res.status(out.status).json({ success: false });}
+    return success(res, { received: true, result: out.result });
+  } catch (err) {
+    logger.error('bePaid webhook: ошибка обработки', { message: err.message });
+    return res.status(500).json({ success: false });
+  }
+});
+
 module.exports = router;
