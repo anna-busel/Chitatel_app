@@ -51,3 +51,6 @@ coverage/
 # CRM (Vite)
 crm/node_modules/
 crm/dist/
+
+# Коммерческий рукописный шрифт сертификатов (TypeType, лицензия не на репозиторий) — кладётся на сервер руками
+server/assets/fonts/TT_Lovelies_Script.otf

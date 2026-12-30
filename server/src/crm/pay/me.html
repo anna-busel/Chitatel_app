@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Личный кабинет · Книжный клуб Анны Бусел</title>
+<link rel="stylesheet" href="/_pay/pay.css">
+</head>
+<body>
+<main class="wrap">
+  <div class="brand">ЧИТАТЕЛЬ · КНИЖНЫЙ КЛУБ АННЫ БУСЕЛ</div>
+  <div id="loading" class="muted">Загрузка…</div>
+
+  <form id="ask" class="card hidden" novalidate>
+    <h1>Личный кабинет</h1>
+    <p class="muted">Здесь видно ваш баланс, заказы и покупки. Впишите почту, с которой оплачивали, и мы пришлём ссылку для входа.</p>
+    <div class="field">
+      <label for="email">Ваша почта</label>
+      <input id="email" type="email" autocomplete="email" inputmode="email" placeholder="name@mail.ru">
+    </div>
+    <button id="send" type="submit" class="btn-p">Прислать ссылку для входа</button>
+    <p id="askMsg" class="small hidden"></p>
+  </form>
+
+  <div id="fatal" class="card hidden" role="alert"></div>
+
+  <div id="cab" class="hidden">
+    <div class="card">
+      <h1 id="hello"></h1>
+      <p id="emails" class="muted small"></p>
+      <div class="sum">
+        <span class="total">Баланс</span><span id="balance" class="total"></span>
+      </div>
+      <a id="topup" class="btn" href="/balance">Пополнить баланс</a>
+      <div id="opsBox" class="field hidden">
+        <span class="lbl">История баланса</span>
+        <div id="ops" class="methods"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h1>Заказы и покупки</h1>
+      <p id="noOrders" class="muted hidden">Заказов пока нет.</p>
+      <div id="orders" class="methods"></div>
+      <p id="orderMsg" class="small hidden"></p>
+    </div>
+
+    <div class="card">
+      <p class="small muted">Если что-то не открывается или нужна помощь, напишите менеджеру.</p>
+      <a id="manager" class="btn" href="https://t.me/manager_bookclub" target="_blank" rel="noopener">Написать менеджеру</a>
+      <button id="logout" type="button" class="link">Выйти</button>
+    </div>
+  </div>
+
+  <footer class="small muted">
+    <p>Индивидуальный предприниматель Бусел А.В., УНП 693311243</p>
+    <p>Тел.: +375 33 620 56 52 · bebusel@bk.ru</p>
+  </footer>
+</main>
+<script src="/_pay/me.js"></script>
+</body>
+</html>
