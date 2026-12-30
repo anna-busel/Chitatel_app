@@ -52,6 +52,7 @@ const adminPaymentsRoutes = require('./routes/admin-payments');
 const adminHomeBannersRoutes = require('./routes/admin-home-banners');
 const crmRouter = require('./crm/routes');
 const payRouter = require('./crm/routes/pay');
+const meRouter = require('./crm/routes/me');
 
 const app = express();
 
@@ -218,6 +219,11 @@ app.post('/api/pay/o/:num', reportLimiter);
 // E5: код из письма для оплаты с баланса — тот же лимит.
 app.post('/api/pay/balance/code', reportLimiter);
 app.post('/api/pay/balance/verify', reportLimiter);
+// Личный кабинет на сайте (E5a): до /api/pay, иначе GET /api/pay/me ушёл бы в /:slug.
+app.post('/api/pay/me/link', reportLimiter);
+app.post('/api/pay/me/login', reportLimiter);
+app.post('/api/pay/me/orders/:num/resend', reportLimiter);
+app.use('/api/pay/me', meRouter);
 app.use('/api/pay', payRouter);
 
 /* ------------------------------------------------------------------ *
@@ -306,6 +312,15 @@ const payCsp = helmet({
   frameguard: false,
 });
 app.use('/_pay', payCsp, express.static(payDir, { index: false, maxAge: '10m' }));
+// Личный кабинет pay.chitatel.app/me (E5a) — своя страница, до общего правила продуктов.
+app.get(/^\/me\/?$/, (req, res, next) => {
+  if (req.hostname !== PAY_HOST && process.env.NODE_ENV === 'production') {return next();}
+  return payCsp(req, res, () => {
+    res.set('Cache-Control', 'no-store');
+    res.set('Referrer-Policy', 'no-referrer');
+    res.sendFile(path.join(payDir, 'me.html'));
+  });
+});
 app.get(/^\/(?:o\/\d+|[a-z0-9-]{1,80})\/?$/, (req, res, next) => {
   if (req.hostname !== PAY_HOST && process.env.NODE_ENV === 'production') {return next();}
   return payCsp(req, res, () => {
