@@ -58,6 +58,15 @@ function confirmedPayments(order) {
     .sort((a, b) => new Date(a.at) - new Date(b.at));
 }
 
+/**
+ * E10: подарок с датой доставки — до этой даты доступ получательнице не
+ * открывается (откроет crm/jobs/gift-delivery.js в выбранный день).
+ */
+function giftWaiting(order, now = new Date()) {
+  const g = order.gift || {};
+  return Boolean(g.email && g.deliverAt && !g.deliveredAt && new Date(g.deliverAt) > now);
+}
+
 /** Выдавать ли доступ по заказу сейчас. */
 function shouldGrant(order, product) {
   if (GRANTING.includes(order.status)) {return true;}
@@ -302,6 +311,41 @@ function sendPaidLetterLater(order) {
   });
 }
 
+/** E10: письмо дарительнице с сертификатом — после ответа, ошибки не ломают оплату. */
+function sendGiftLetterLater(order) {
+  if (process.env.NODE_ENV === 'test') {return;}
+  // eslint-disable-next-line global-require
+  const mail = require('./crm-mail.service');
+  if (!mail.isConfigured()) {return;}
+  setImmediate(() => {
+    mail.sendGiftToGiver(order).catch((err) => logger.warn('CRM: письмо дарительнице не ушло', { message: err.message }));
+  });
+}
+
+/**
+ * E10: подарки, у которых наступила дата доставки, — открыть доступ
+ * получательнице и отправить ей письмо с сертификатом (грант → письмо после
+ * оплаты). Вызывает crm/jobs/gift-delivery.js раз в 5 минут.
+ */
+async function deliverDueGifts(now = new Date()) {
+  const orders = await CrmOrder.find({
+    'gift.email': { $ne: null },
+    'gift.deliverAt': { $ne: null, $lte: now },
+    'gift.deliveredAt': null,
+    status: { $in: PENDING_GRANT },
+  }).sort({ 'gift.deliverAt': 1 }).limit(200);
+  let delivered = 0;
+  for (const order of orders) {
+    try {
+      const r = await applyOrder(order, { who: 'Подарок по дате' });
+      if (r.action === 'granted' || r.action === 'not_linked') {delivered += 1;}
+    } catch (err) {
+      logger.error('CRM: подарок не доставлен', { orderId: String(order._id), message: err.message });
+    }
+  }
+  return delivered;
+}
+
 /** Книги клубов этих месяцев (только для заведённых ClubMonth). */
 async function clubBooksFor(keys) {
   const pairs = keys.map(entitlement.parseMonthKey).filter(Boolean);
@@ -474,6 +518,16 @@ async function applyOrder(order, { who = 'Система' } = {}) {
     return { action: 'noop', reason: 'not_paid' };
   }
   if (granted.at) {return { action: 'noop', reason: 'already_granted' };}
+  // E10: дарительнице — письмо с сертификатом сразу после оплаты (один раз).
+  if (order.gift && order.gift.email) {sendGiftLetterLater(order);}
+  if (giftWaiting(order)) {return { action: 'noop', reason: 'gift_scheduled' };}
+  if (order.gift && order.gift.deliverAt && !order.gift.deliveredAt) {
+    // Дата доставки наступила: отмечаем сразу, чтобы задача не повторяла
+    // доставку, даже если получательница ещё без аккаунта (not_linked).
+    order.gift.deliveredAt = new Date();
+    if (Array.isArray(order.history)) {order.history.push({ at: order.gift.deliveredAt, who, text: 'Подарок доставлен: письмо с сертификатом получательнице, доступ открыт' });}
+    if (typeof order.save === 'function') {await order.save();}
+  }
   return grantOrder(order, product, who);
 }
 
@@ -739,6 +793,8 @@ module.exports = {
   findOrCreateClientByEmail,
   // для тестов и скрипта сверки
   shouldGrant,
+  giftWaiting,
+  deliverDueGifts,
   paidAt,
   termUntil,
   monthsFor,
