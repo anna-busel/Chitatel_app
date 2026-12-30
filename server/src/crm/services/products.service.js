@@ -142,6 +142,13 @@ function productWarnings(p, ctx = {}) {
   return out;
 }
 
+/** E6: цены для lava.top (RUB, USD) — только заданные. */
+const ALT_CURS = ['RUB', 'USD'];
+function altOf(p) {
+  const a = (p && p.altPrices) || {};
+  return { RUB: a.RUB > 0 ? a.RUB : null, USD: a.USD > 0 ? a.USD : null };
+}
+
 const isArchived = (p) => Boolean(p.archivedAt) || !p.active;
 
 /** Строка списка. */
@@ -155,6 +162,7 @@ function productRow(p, ctx, sold) {
     catLabel: CAT_LABEL[p.cat] || p.cat,
     price: p.price,
     cur: p.cur,
+    altPrices: altOf(p),
     grantType: (p.grant || {}).type || 'none',
     grant: grantText(p, ctx),
     term: termText(p),
@@ -229,6 +237,7 @@ function productCard(p, ctx) {
     cat: p.cat,
     price: p.price,
     cur: p.cur,
+    altPrices: altOf(p),
     active: Boolean(p.active) && !p.archivedAt,
     archived: isArchived(p),
     desc: p.desc || '',
@@ -318,6 +327,17 @@ function normalizeInput(input, ctx) {
     if (input[k] !== undefined) {out[k] = input[k];}
   });
   if (input.price !== undefined) {out.price = input.price === null ? null : Math.round(Number(input.price) * 100) / 100;}
+  if (input.altPrices !== undefined) {
+    const a = input.altPrices || {};
+    out.altPrices = {};
+    ALT_CURS.forEach((c) => {
+      const v = a[c];
+      if (v === undefined || v === null || v === '') {out.altPrices[c] = null; return;}
+      const n = Math.round(Number(v) * 100) / 100;
+      if (!Number.isFinite(n) || n <= 0) {throw bad(`Цена в ${c}: число больше нуля или пусто`);}
+      out.altPrices[c] = n;
+    });
+  }
   ['desc', 'letter', 'ask'].forEach((k) => {
     if (input[k] !== undefined) {out[k] = String(input[k] || '').trim();}
   });
