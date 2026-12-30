@@ -8,7 +8,8 @@
   const inv = /^\/o\/(\d+)$/.exec(path);
   const slug = inv ? null : path.replace(/^\//, '');
   const key = new URLSearchParams(location.search).get('k') || '';
-  const state = { data: null, method: null, promo: null, quote: null, busy: false,
+  // E6 (30.12): cur — валюта, в которой платим (у lava — рубли или доллары по цене продукта).
+  const state = { data: null, method: null, cur: null, promo: null, quote: null, busy: false,
     // E5: баланс — только после кода из письма (L7).
     bal: { token: null, amount: 0, email: null } };
 
@@ -48,12 +49,21 @@
     $('contacts').textContent = 'Тел.: ' + l.phone + ' · ' + l.email;
   }
 
-  function useBalance() { return Boolean(state.bal.token) && state.bal.amount > 0 && $('balUse').checked; }
+  function balanceOk() { return Boolean(state.data && state.data.balanceAllowed) && (state.cur || 'BYN') === 'BYN'; }
+  function useBalance() { return balanceOk() && Boolean(state.bal.token) && state.bal.amount > 0 && $('balUse').checked; }
+  function methodOf(id) { return ((state.data && state.data.methods) || []).filter(function (m) { return m.id === id; })[0] || null; }
+  function priceIn(cur) {
+    const m = methodOf(state.method);
+    const p = m && (m.prices || []).filter(function (x) { return x.cur === cur; })[0];
+    return p ? p.price : null;
+  }
 
   function renderSum() {
     const d = state.data;
-    const price = inv ? d.left : (d.topup ? num($('amount').value) : d.price);
-    const cur = d.cur || 'BYN';
+    const cur = state.cur || d.cur || 'BYN';
+    const alt = !inv && !d.topup && cur !== (d.cur || 'BYN');
+    const price = inv ? d.left : (d.topup ? num($('amount').value) : (alt ? priceIn(cur) : d.price));
+    show($('balBox'), balanceOk());
     const q = state.quote;
     $('price').textContent = price === null || price === undefined ? '—' : money(price, cur);
     const hasDisc = Boolean(q && q.discount > 0);
@@ -81,6 +91,9 @@
     const box = $('methods');
     box.textContent = '';
     state.method = methods.length ? methods[0].id : null;
+    pickCur();
+    const curBox = document.createElement('div');
+    curBox.className = 'curs hidden';
     methods.forEach(function (m) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -93,9 +106,50 @@
         state.method = m.id;
         box.querySelectorAll('.method').forEach(function (x) { x.setAttribute('aria-pressed', 'false'); });
         b.setAttribute('aria-pressed', 'true');
+        pickCur();
+        renderCurs(curBox);
+        curChanged();
       });
       box.appendChild(b);
     });
+    box.appendChild(curBox);
+    renderCurs(curBox);
+  }
+
+  /* E6: валюта способа — остаётся прежней, если способ её берёт, иначе первая из его цен. */
+  function pickCur() {
+    const m = methodOf(state.method);
+    const prices = (m && m.prices) || [];
+    if (!prices.some(function (x) { return x.cur === state.cur; })) {
+      state.cur = prices.length ? prices[0].cur : (state.data && state.data.cur) || 'BYN';
+    }
+  }
+  function renderCurs(curBox) {
+    const m = methodOf(state.method);
+    const prices = (m && m.prices) || [];
+    curBox.textContent = '';
+    show(curBox, prices.length > 1);
+    if (prices.length < 2) {return;}
+    const t = document.createElement('span'); t.className = 'small muted'; t.textContent = 'Валюта оплаты';
+    curBox.appendChild(t);
+    prices.forEach(function (x) {
+      const c = document.createElement('button');
+      c.type = 'button';
+      c.className = 'cur';
+      c.setAttribute('aria-pressed', String(x.cur === state.cur));
+      c.textContent = money(x.price, x.cur);
+      c.addEventListener('click', function () {
+        state.cur = x.cur;
+        curBox.querySelectorAll('.cur').forEach(function (y) { y.setAttribute('aria-pressed', 'false'); });
+        c.setAttribute('aria-pressed', 'true');
+        curChanged();
+      });
+      curBox.appendChild(c);
+    });
+  }
+  /* Другая валюта — другая цена: промокод пересчитать. */
+  function curChanged() {
+    if (state.promo || $('promo').value.trim()) { state.quote = null; applyPromo(); } else { renderSum(); }
   }
 
   function renderProduct(d) {
@@ -109,7 +163,7 @@
     show($('topupBox'), Boolean(d.topup));
     show($('promoBox'), !d.topup && !inv);
     show($('giftBox'), Boolean(d.giftAllowed) && !inv);
-    show($('balBox'), Boolean(d.balanceAllowed));
+    show($('balBox'), balanceOk());
     if (!d.inApp) { $('emailHint').textContent = 'На эту почту придёт письмо с доступом.'; }
     if (inv) {
       ['email', 'cname'].forEach(function (id) { show($(id).parentNode, false); });
@@ -126,7 +180,7 @@
     const code = $('promo').value.trim();
     const msg = $('promoMsg');
     if (!code) { state.quote = null; state.promo = null; show(msg, false); renderSum(); return; }
-    api('/api/pay/quote', { slug: slug, code: code, amount: state.data.topup ? $('amount').value : null })
+    api('/api/pay/quote', { slug: slug, code: code, amount: state.data.topup ? $('amount').value : null, cur: state.cur })
       .then(function (q) {
         state.quote = q; state.promo = q.code;
         msg.textContent = 'Промокод применён: −' + money(q.discount, q.cur);
@@ -229,7 +283,7 @@
       if (gift && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(gift.email)) { err('Проверьте почту получательницы'); return; }
       url = '/api/pay/checkout';
       body = {
-        slug: slug, email: email, name: $('cname').value.trim(), method: state.method,
+        slug: slug, email: email, name: $('cname').value.trim(), method: state.method, cur: state.cur,
         promoCode: state.promo, gift: gift, consent: $('consent').checked,
         amount: state.data.topup ? $('amount').value : null,
       };
@@ -259,9 +313,10 @@
   load.then(function (d) {
     state.data = d;
     if (inv) {
-      // E4 (30.12): bePaid возвращает на счёт с ?status=successful, а
-      // уведомление об оплате может прийти на пару секунд позже.
-      if (d.state === 'open' && new URLSearchParams(location.search).get('status') === 'successful') {
+      // E4 (30.12): bePaid возвращает на счёт с ?status=successful, lava.top (E6) —
+      // с ?status=success; уведомление об оплате может прийти на пару секунд позже.
+      const back = new URLSearchParams(location.search).get('status');
+      if (d.state === 'open' && (back === 'successful' || back === 'success')) {
         legal(d.legal);
         fatal('Оплата прошла, проверяем её. Доступ откроется в течение минуты, письмо придёт на почту.');
         let tries = 0;
