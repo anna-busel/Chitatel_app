@@ -389,6 +389,14 @@ async function orderCard(order, now = new Date()) {
           email: gift.email || (recipient && recipient.primaryEmail) || null,
           recipientId: gift.recipientClientId ? String(idOf(gift.recipientClientId)) : null,
           linked: Boolean(recipient && recipient.appUserId),
+          // E10: сертификат и дата доставки.
+          certificate: Boolean(gift.design),
+          from: gift.from || null,
+          fromName: gift.fromName || null,
+          wish: gift.wish || null,
+          design: gift.design || null,
+          deliverAt: gift.deliverAt || null,
+          deliveredAt: gift.deliveredAt || null,
         }
         : null,
     payments: (plain.payments || []).map((p) => ({
