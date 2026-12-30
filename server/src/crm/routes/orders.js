@@ -15,6 +15,7 @@ const { idsParam } = require('../services/view.helpers');
 const { sendCsv } = require('../services/csv');
 const { payLinkFor } = require('../services/pay.service');
 const crmMail = require('../services/crm-mail.service');
+const accessService = require('../services/access.service');
 
 /**
  * Заказы CRM (CRM-PLAN D4, 16.11.2026):
@@ -44,6 +45,8 @@ const crmMail = require('../services/crm-mail.service');
  *   POST   /api/crm/orders/:id/pay-link → { url } ('orders', E3): ссылка pay.chitatel.app/o/<num>?k=…
  *   POST   /api/crm/orders/:id/pay-link/send → { url, mail } ('orders', F2): та же ссылка письмом
  *   POST   /api/crm/orders/:id/paid-letter → { mail } ('orders', F2): письмо после оплаты ещё раз
+ *   PATCH  /api/crm/orders/:id/gift { deliverAt } ('orders', E10): дата доставки подарка; null — сейчас
+ *   POST   /api/crm/orders/:id/gift/resend { to: recipient|giver } → { mail } ('orders', E10)
  * Заказы App Store / Google Play и перенос из админки — только комментарии.
  * Каждый ответ действия — свежая карточка заказа.
  */
@@ -289,6 +292,53 @@ router.post('/:id/paid-letter', requireCrm('orders'), async (req, res, next) => 
 router.get('/:id', requireCrm(), async (req, res, next) => {
   try {
     return success(res, await actions.orderCard(await actions.loadOrder(req.params.id)));
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/* E10: подарок с сертификатом — дата доставки и повторная отправка. */
+const giftDateSchema = z.object({ deliverAt: z.string().max(40).nullable() }).strict();
+const giftResendSchema = z.object({ to: z.enum(['recipient', 'giver']) }).strict();
+const ruWhen = (d) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(d);
+
+router.patch('/:id/gift', requireCrm('orders'), validate(giftDateSchema),
+  orderAction('order.gift_date', async (order, req) => {
+    const g = order.gift || {};
+    if (!g.email) {throw new AppError('VALIDATION_ERROR', 'Это не подарок', 400);}
+    if (g.deliveredAt || (order.granted && order.granted.at)) {
+      throw new AppError('VALIDATION_ERROR', 'Подарок уже доставлен — дату менять поздно', 400);
+    }
+    const now = new Date();
+    let at = null;
+    if (req.body.deliverAt) {
+      at = new Date(req.body.deliverAt);
+      if (Number.isNaN(at.getTime())) {throw new AppError('VALIDATION_ERROR', 'Проверьте дату доставки', 400);}
+      if (at <= now) {at = null;}
+    }
+    const who = req.crmMember ? req.crmMember.name : 'Менеджер';
+    order.gift.deliverAt = at || now;
+    order.history.push({ at: now, who, text: at ? `Дата доставки подарка: ${ruWhen(at)} (МСК)` : 'Подарок доставлен сейчас по кнопке менеджера' });
+    await order.save();
+    const access = await accessService.applyOrder(order, { who });
+    return { access };
+  }));
+
+router.post('/:id/gift/resend', requireCrm('orders'), validate(giftResendSchema), async (req, res, next) => {
+  try {
+    const order = await actions.loadOrder(req.params.id);
+    const g = order.gift || {};
+    if (!g.email) {throw new AppError('VALIDATION_ERROR', 'Это не подарок', 400);}
+    let r;
+    if (req.body.to === 'giver') {
+      if (!['paid', 'free', 'partial'].includes(order.status)) {throw new AppError('VALIDATION_ERROR', 'Сертификат — только по оплаченному заказу', 400);}
+      r = await crmMail.sendGiftToGiver(order, { force: true });
+    } else {
+      if (!(order.granted && order.granted.at) && !g.deliveredAt) {throw new AppError('VALIDATION_ERROR', 'Подарок ещё не доставлен — письмо получательнице уйдёт в день доставки', 400);}
+      r = await crmMail.notifyPaid(order, { force: true });
+    }
+    setAudit(res, { action: 'order.gift_resend', entity: 'CrmOrder', entityId: order._id, before: null, after: { num: order.num, to: req.body.to, mail: r.status } });
+    return success(res, { mail: mailResult(r) });
   } catch (err) {
     return next(err);
   }

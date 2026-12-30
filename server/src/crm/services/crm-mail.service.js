@@ -113,7 +113,7 @@ function textToHtml(text) {
  * Отправить письмо и записать в CrmSend.
  * → { status: 'sent' | 'skipped' | 'failed' | 'optout', sendId }
  */
-async function send({ to, subject, text, clientId, orderId = null, autoKey, marketing = false }) {
+async function send({ to, subject, text, clientId, orderId = null, autoKey, marketing = false, attachments = null }) {
   if (marketing) {
     const c = await CrmClient.findById(clientId).select('marketingOptOut').lean();
     if (c && c.marketingOptOut) {return { status: 'optout', sendId: null };}
@@ -139,6 +139,7 @@ async function send({ to, subject, text, clientId, orderId = null, autoKey, mark
       text: body,
       html: textToHtml(body),
       headers,
+      attachments: attachments || undefined,
     });
     await CrmSend.updateOne({ _id: rec._id }, { $set: { status: 'sent', extId: info && info.messageId ? String(info.messageId) : null } });
     return { status: 'sent', sendId: rec._id };
@@ -180,15 +181,79 @@ async function channelLinks(product) {
   return out.length ? out : own;
 }
 
+/* ---------------------- ПОДАРОК С СЕРТИФИКАТОМ (E10) ---------------------- */
+
+const CERT_FILE = 'Сертификат Книжного клуба Анны Бусел.pdf';
+const RELATION_NOM = { friend: 'Ваша подруга', sister: 'Ваша сестра', mom: 'Ваша мама' };
+
+/** Подарок с сертификатом: продукт клуба и заказ со страницы оплаты (есть from/design). */
+function isCertificateGift(order, product) {
+  const g = order && order.gift;
+  return Boolean(g && g.email && product && product.cat === 'club' && g.design);
+}
+
+/** PDF сертификата для письма; не собрался — письмо уходит без вложения. */
+async function certificateAttachment(order, product, buyer) {
+  try {
+    // eslint-disable-next-line global-require
+    const cert = require('./certificate.service');
+    const pdf = await cert.pdfForOrder(order, product, buyer);
+    return [{ filename: CERT_FILE, content: pdf, contentType: 'application/pdf' }];
+  } catch (err) {
+    logger.error('CRM: сертификат не собран', { orderId: String(order._id), message: err.message });
+    return null;
+  }
+}
+
+const ruDay = (d) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', day: 'numeric', month: 'long' }).format(new Date(d));
+
+/** Письмо дарительнице сразу после оплаты: сертификат, чтобы распечатать или переслать. */
+function buildGiverLetter({ order, product, buyer }) {
+  const g = order.gift || {};
+  const lines = [buyer && buyer.name ? `Здравствуйте, ${buyer.name}!` : 'Здравствуйте!', ''];
+  lines.push(`Спасибо за подарок! Заказ №${order.num}: ${product.name}.`);
+  lines.push('', 'Сертификат во вложении: его можно распечатать или переслать.');
+  const who = g.name ? `${g.name} (${g.email})` : g.email;
+  if (g.deliverAt && !g.deliveredAt && new Date(g.deliverAt) > new Date()) {
+    lines.push(`${ruDay(g.deliverAt)} мы отправим его и инструкцию для входа в приложение ЧИТАТЕЛЬ на почту ${who}, в этот же день откроется доступ.`);
+  } else {
+    lines.push(`Мы уже отправили его и инструкцию для входа в приложение ЧИТАТЕЛЬ на почту ${who}, доступ открыт.`);
+  }
+  lines.push('', `Если нужно поменять дату или почту, напишите менеджеру: ${SUPPORT.manager}`, '', 'Книжный клуб Анны Бусел');
+  return { subject: `Сертификат в подарок: ${product.name}`, text: lines.join('\n') };
+}
+
+/** Письмо дарительнице с сертификатом. force — ещё раз (кнопка в CRM). */
+async function sendGiftToGiver(order, { force = false } = {}) {
+  const product = order.productId ? await CrmProduct.findById(order.productId).lean() : null;
+  if (!isCertificateGift(order, product)) {return { status: 'not_needed' };}
+  if (!force) {
+    const was = await CrmSend.findOne({ orderId: order._id, autoKey: 'gift_giver', status: 'sent' }).select('_id').lean();
+    if (was) {return { status: 'already_sent' };}
+  }
+  const buyer = await CrmClient.findById(order.clientId).lean();
+  if (!buyer || !buyer.primaryEmail) {return { status: 'no_email' };}
+  const attachments = await certificateAttachment(order, product, buyer);
+  return send({ to: buyer.primaryEmail, ...buildGiverLetter({ order, product, buyer }), clientId: buyer._id, orderId: order._id, autoKey: 'gift_giver', attachments });
+}
+
 /** Собрать письмо после оплаты. recipient — кто получает доступ (подарок — получательница). */
 async function buildPaidLetter({ order, product, recipient, buyer }) {
   const g = (product.grant || {}).type;
   const links = await channelLinks(product);
   const lines = [];
   const gift = Boolean(order.gift && order.gift.recipientClientId && buyer && String(buyer._id) !== String(recipient._id));
-  lines.push(recipient.name ? `Здравствуйте, ${recipient.name}!` : 'Здравствуйте!');
+  const cert = gift && isCertificateGift(order, product);
+  const og = order.gift || {};
+  const greetName = recipient.name || (cert && og.name) || '';
+  lines.push(greetName ? `Здравствуйте, ${greetName}!` : 'Здравствуйте!');
   lines.push('');
-  if (gift) {
+  if (cert) {
+    const from = [RELATION_NOM[og.from] || 'Ваша подруга', og.fromName || buyer.name].filter(Boolean).join(' ');
+    lines.push(`${from} дарит вам участие в Книжном клубе Анны Бусел: ${product.name}.`);
+    lines.push('Сертификат во вложении.');
+    if (og.wish) {lines.push('', `Пожелание: «${og.wish}»`);}
+  } else if (gift) {
     lines.push(`${buyer.name || 'Вам'} ${buyer.name ? 'дарит вам' : 'подарили'}: ${product.name}.`);
   } else {
     lines.push(`Спасибо за оплату! Заказ №${order.num}: ${product.name}.`);
@@ -201,7 +266,9 @@ async function buildPaidLetter({ order, product, recipient, buyer }) {
     links.forEach((l) => lines.push(`${l.title}: ${l.url}`));
   }
   if (g === 'book' || g === 'pack') {lines.push('', APP_LINE);}
-  if (['month', 'months', 'year'].includes(g)) {lines.push('', 'Клуб также доступен в приложении ЧИТАТЕЛЬ, войдите под этой почтой.');}
+  if (cert) {
+    lines.push('', `Клуб открыт в приложении ЧИТАТЕЛЬ: войдите в приложение под почтой ${recipient.primaryEmail || og.email}.`);
+  } else if (['month', 'months', 'year'].includes(g)) {lines.push('', 'Клуб также доступен в приложении ЧИТАТЕЛЬ, войдите под этой почтой.');}
   if (['book', 'pack', 'month', 'months', 'year'].includes(g) && !recipient.appUserId) {
     lines.push('Если вы ещё не зарегистрированы в приложении, зарегистрируйтесь с этой почтой, и всё появится само.');
   }
@@ -230,7 +297,9 @@ async function notifyPaid(order, { force = false } = {}) {
   const recipient = String(recipientId) === String(order.clientId) ? buyer : await CrmClient.findById(recipientId).lean();
   if (!recipient || !recipient.primaryEmail) {return { status: 'no_email' };}
   const letter = await buildPaidLetter({ order, product, recipient, buyer });
-  return send({ to: recipient.primaryEmail, ...letter, clientId: recipient._id, orderId: order._id, autoKey: 'paid' });
+  const gift = Boolean(order.gift && order.gift.recipientClientId && String(recipientId) !== String(order.clientId));
+  const attachments = gift && isCertificateGift(order, product) ? await certificateAttachment(order, product, buyer) : null;
+  return send({ to: recipient.primaryEmail, ...letter, clientId: recipient._id, orderId: order._id, autoKey: 'paid', attachments });
 }
 
 /** Ссылка на оплату счёта на почту клиентки (кнопка «Отправить на почту»). */
@@ -325,6 +394,9 @@ module.exports = {
   channelLinks,
   buildPaidLetter,
   notifyPaid,
+  isCertificateGift,
+  buildGiverLetter,
+  sendGiftToGiver,
   sendInvoice,
   sendBalanceCode,
   buildTransferLetter,
