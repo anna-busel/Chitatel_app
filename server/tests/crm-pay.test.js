@@ -19,6 +19,7 @@ const svc = require('../src/crm/services/pay.service');
 // 10.12 (E7): «Перевод» подключён, когда в настройках CRM есть включённая карта
 // с реквизитами. Исходные функции сохраняем, тесты ниже их подменяют.
 const TRANSFER = { start: providers.METHODS.transfer.start, configured: providers.METHODS.transfer.configured };
+const LAVA = { start: providers.METHODS.lava.start, configured: providers.METHODS.lava.configured };
 const { errorHandler } = require('../src/middleware/error');
 
 const chain = (v) => {
@@ -72,6 +73,8 @@ afterEach(() => {
   jest.restoreAllMocks();
   providers.METHODS.transfer.start = TRANSFER.start;
   providers.METHODS.transfer.configured = TRANSFER.configured;
+  providers.METHODS.lava.start = LAVA.start;
+  providers.METHODS.lava.configured = LAVA.configured;
   SETTINGS = { key: 'main', transferCards: [] };
 });
 
@@ -158,9 +161,86 @@ describe('оформление', () => {
   test('подарок на свою же почту — отказ', async () => {
     providers.METHODS.transfer.configured = () => true;
     providers.METHODS.transfer.start = jest.fn();
-    jest.spyOn(CrmProduct, 'findOne').mockReturnValue(chain(PRODUCT));
-    const r = await call('POST', '/api/pay/checkout', { ...body, gift: { email: 'olga@mail.ru' } });
+    jest.spyOn(CrmProduct, 'findOne').mockReturnValue(chain({ ...PRODUCT, cat: 'club', grant: { type: 'month' } }));
+    const r = await call('POST', '/api/pay/checkout', { ...body, gift: { email: 'olga@mail.ru', name: 'Оля' } });
     expect(r.body.error.message).toMatch('совпадает');
+  });
+
+  test('E10: подарить можно только участие в клубе', async () => {
+    providers.METHODS.transfer.configured = () => true;
+    providers.METHODS.transfer.start = jest.fn();
+    jest.spyOn(CrmProduct, 'findOne').mockReturnValue(chain(PRODUCT));
+    const page = (await call('GET', '/api/pay/razbor-igrok')).body.data;
+    expect(page.giftAllowed).toBe(false);
+    expect(page.gift).toBeNull();
+    const r = await call('POST', '/api/pay/checkout', { ...body, gift: { email: 'friend@mail.ru', name: 'Аня' } });
+    expect(r.status).toBe(400);
+    expect(r.body.error.message).toMatch('участие в клубе');
+  });
+});
+
+describe('цены в рублях и долларах для lava.top (E6)', () => {
+  const ALT = { ...PRODUCT, altPrices: { RUB: 2800, USD: 34 } };
+  const lavaOn = () => {
+    providers.METHODS.lava.configured = () => true;
+    providers.METHODS.lava.start = jest.fn(async () => ({ type: 'redirect', url: 'https://app.lava.top/pay/1' }));
+    providers.METHODS.transfer.configured = () => true;
+    providers.METHODS.transfer.start = jest.fn(async () => ({ type: 'transfer', text: 'Реквизиты' }));
+  };
+
+  test('на странице у lava — цены в ₽ и $, у перевода — цена продукта', async () => {
+    lavaOn();
+    jest.spyOn(CrmProduct, 'findOne').mockReturnValue(chain(ALT));
+    const d = (await call('GET', '/api/pay/razbor-igrok')).body.data;
+    const lava = d.methods.find((m) => m.id === 'lava');
+    const tr = d.methods.find((m) => m.id === 'transfer');
+    expect(lava.prices).toEqual([{ cur: 'RUB', price: 2800 }, { cur: 'USD', price: 34 }]);
+    expect(tr.prices).toEqual([{ cur: 'BYN', price: 120 }]);
+  });
+
+  test('без цен в ₽ и $ продукт в BYN — lava на странице нет', async () => {
+    lavaOn();
+    jest.spyOn(CrmProduct, 'findOne').mockReturnValue(chain(PRODUCT));
+    const d = (await call('GET', '/api/pay/razbor-igrok')).body.data;
+    expect(d.methods.map((m) => m.id)).toEqual(['transfer']);
+  });
+
+  test('оплата в рублях — заказ в RUB по цене продукта, счёт lava', async () => {
+    lavaOn();
+    jest.spyOn(CrmProduct, 'findOne').mockReturnValue(chain(ALT));
+    jest.spyOn(CrmClient, 'findOne').mockResolvedValue({ _id: 'c1', name: '', appUserId: 'u1', save: jest.fn(async () => {}) });
+    jest.spyOn(CrmCounter, 'nextOrderNum').mockResolvedValue(15200);
+    const create = jest.spyOn(CrmOrder, 'create').mockImplementation(async (d) => d);
+    const r = await call('POST', '/api/pay/checkout', { slug: 'razbor-igrok', email: 'r@mail.ru', method: 'lava', cur: 'RUB' });
+    expect(r.status).toBe(201);
+    expect(r.body.data.next).toEqual({ type: 'redirect', url: 'https://app.lava.top/pay/1' });
+    expect(create.mock.calls[0][0]).toMatchObject({ price: 2800, cur: 'RUB' });
+    expect(providers.METHODS.lava.start.mock.calls[0][1].left).toBe(2800);
+  });
+
+  test('lava в BYN или перевод в рублях — отказ, заказ не создаётся', async () => {
+    lavaOn();
+    jest.spyOn(CrmProduct, 'findOne').mockReturnValue(chain(ALT));
+    const create = jest.spyOn(CrmOrder, 'create');
+    const r1 = await call('POST', '/api/pay/checkout', { slug: 'razbor-igrok', email: 'r@mail.ru', method: 'lava', cur: 'BYN' });
+    expect(r1.status).toBe(400);
+    expect(r1.body.error.message).toMatch('нельзя оплатить в BYN');
+    const r2 = await call('POST', '/api/pay/checkout', { slug: 'razbor-igrok', email: 'r@mail.ru', method: 'transfer', cur: 'RUB' });
+    expect(r2.status).toBe(400);
+    const r3 = await call('POST', '/api/pay/checkout', { slug: 'razbor-igrok', email: 'r@mail.ru', method: 'lava', cur: 'EUR' });
+    expect(r3.body.error.message).toMatch('Цены в EUR');
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  test('промокод: процент — от цены в рублях, сумма — только в валюте продукта', async () => {
+    jest.spyOn(CrmProduct, 'findOne').mockReturnValue(chain(ALT));
+    jest.spyOn(CrmPromo, 'findOne').mockReturnValue(chain({ _id: 'pr', code: 'WINTER15', type: '%', value: 15, scope: 'all', active: true, used: 0 }));
+    const q = (await call('POST', '/api/pay/quote', { slug: 'razbor-igrok', code: 'winter15', cur: 'RUB' })).body.data;
+    expect(q).toMatchObject({ price: 2800, discount: 420, total: 2380, cur: 'RUB' });
+    CrmPromo.findOne.mockReturnValue(chain({ _id: 'pr2', code: 'MINUS20', type: 'sum', value: 20, scope: 'all', active: true, used: 0 }));
+    const r = await call('POST', '/api/pay/quote', { slug: 'razbor-igrok', code: 'minus20', cur: 'RUB' });
+    expect(r.status).toBe(400);
+    expect(r.body.error.message).toMatch('действует при оплате в BYN');
   });
 });
 

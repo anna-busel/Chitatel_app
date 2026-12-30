@@ -9,7 +9,7 @@
   const slug = inv ? null : path.replace(/^\//, '');
   const key = new URLSearchParams(location.search).get('k') || '';
   // E6 (30.12): cur — валюта, в которой платим (у lava — рубли или доллары по цене продукта).
-  const state = { data: null, method: null, cur: null, promo: null, quote: null, busy: false,
+  const state = { data: null, method: null, cur: null, promo: null, quote: null, busy: false, design: 1,
     // E5: баланс — только после кода из письма (L7).
     bal: { token: null, amount: 0, email: null } };
 
@@ -152,6 +152,56 @@
     if (state.promo || $('promo').value.trim()) { state.quote = null; applyPromo(); } else { renderSum(); }
   }
 
+  /* ---------- Подарок с сертификатом (E10) ---------- */
+  function giftWhen() { const r = document.querySelector('input[name="giftWhen"]:checked'); return r ? r.value : 'now'; }
+  function giftBody() {
+    let deliverAt = null;
+    if (giftWhen() === 'date') {
+      const v = $('giftDate').value;
+      const t = v ? new Date(v) : null;
+      deliverAt = t && !isNaN(t.getTime()) && t.getTime() > Date.now() ? t.toISOString() : 'bad';
+    }
+    return {
+      email: $('giftEmail').value.trim(),
+      name: $('giftName').value.trim(),
+      from: $('giftFrom').value,
+      fromName: $('giftFromName').value.trim(),
+      wish: $('giftWish').value.trim() || null,
+      design: state.design,
+      deliverAt: deliverAt,
+    };
+  }
+  function renderDesigns(g) {
+    const box = $('giftDesigns');
+    box.textContent = '';
+    const list = (g && g.designs) || [1];
+    state.design = list[0];
+    list.forEach(function (n) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'design';
+      b.setAttribute('aria-pressed', String(n === state.design));
+      b.setAttribute('aria-label', 'Дизайн ' + n);
+      const img = document.createElement('img');
+      img.src = '/_pay/cert/' + n + '.jpg';
+      img.alt = 'Дизайн сертификата ' + n;
+      img.loading = 'lazy';
+      b.appendChild(img);
+      b.addEventListener('click', function () {
+        state.design = n;
+        box.querySelectorAll('.design').forEach(function (x) { x.setAttribute('aria-pressed', 'false'); });
+        b.setAttribute('aria-pressed', 'true');
+      });
+      box.appendChild(b);
+    });
+    // Ближайшая дата по умолчанию — завтра в 10:00 по времени клиентки.
+    const t = new Date(Date.now() + 864e5);
+    t.setHours(10, 0, 0, 0);
+    const pad = function (x) { return String(x).padStart(2, '0'); };
+    $('giftDate').min = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+    $('giftDate').value = t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()) + 'T10:00';
+  }
+
   function renderProduct(d) {
     document.title = d.name + ' · Оплата';
     $('name').textContent = d.name;
@@ -163,6 +213,7 @@
     show($('topupBox'), Boolean(d.topup));
     show($('promoBox'), !d.topup && !inv);
     show($('giftBox'), Boolean(d.giftAllowed) && !inv);
+    if (d.giftAllowed && !inv) { renderDesigns(d.gift); }
     show($('balBox'), balanceOk());
     if (!d.inApp) { $('emailHint').textContent = 'На эту почту придёт письмо с доступом.'; }
     if (inv) {
@@ -279,8 +330,11 @@
     } else {
       const email = $('email').value.trim();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err('Проверьте почту'); $('email').focus(); return; }
-      const gift = $('gift').checked ? { email: $('giftEmail').value.trim() } : null;
+      const gift = $('gift').checked ? giftBody() : null;
+      if (gift && !gift.name) { err('Впишите имя получательницы'); $('giftName').focus(); return; }
       if (gift && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(gift.email)) { err('Проверьте почту получательницы'); return; }
+      if (gift && !gift.fromName) { err('Впишите ваше имя для сертификата'); $('giftFromName').focus(); return; }
+      if (gift && gift.deliverAt === 'bad') { err('Выберите день и время, когда вручить подарок'); $('giftDate').focus(); return; }
       url = '/api/pay/checkout';
       body = {
         slug: slug, email: email, name: $('cname').value.trim(), method: state.method, cur: state.cur,
@@ -297,7 +351,13 @@
 
   $('applyPromo').addEventListener('click', applyPromo);
   $('amount').addEventListener('input', function () { state.quote = null; renderSum(); });
-  $('gift').addEventListener('change', function () { show($('giftFields'), $('gift').checked); });
+  $('gift').addEventListener('change', function () {
+    show($('giftFields'), $('gift').checked);
+    if ($('gift').checked && !$('giftFromName').value.trim()) { $('giftFromName').value = $('cname').value.trim(); }
+  });
+  document.querySelectorAll('input[name="giftWhen"]').forEach(function (r) {
+    r.addEventListener('change', function () { show($('giftDate'), giftWhen() === 'date'); });
+  });
   $('balSend').addEventListener('click', balSend);
   $('balResend').addEventListener('click', balSend);
   $('balCheck').addEventListener('click', balCheck);
